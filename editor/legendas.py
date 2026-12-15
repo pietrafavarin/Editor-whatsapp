@@ -77,6 +77,7 @@ def gerar_ass(palavras, largura: int, altura: int, destaque: str = "amarelo",
                       f"{{\\fad(150,250)}}{t}")
 
     grupos = agrupar(palavras, max_palavras, max_chars) if com_legenda else []
+    eventos = []  # (inicio, fim, texto)
     for gi, grupo in enumerate(grupos):
         # segura o último bloco na tela até o próximo (evita "piscar" sem legenda)
         prox = grupos[gi + 1][0][0] if gi + 1 < len(grupos) else grupo[-1][1] + 0.4
@@ -94,8 +95,19 @@ def gerar_ass(palavras, largura: int, altura: int, destaque: str = "amarelo",
                 else:
                     partes.append(x)
             pop = "{\\fscx92\\fscy92\\t(0,80,\\fscx100\\fscy100)}" if i == 0 else ""
-            linhas.append(f"Dialogue: 0,{_ts_ass(ini)},{_ts_ass(max(fim_ev, ini + 0.05))},Leg,,0,0,0,,"
-                          f"{pop}{' '.join(partes)}")
+            eventos.append([ini, fim_ev, pop + " ".join(partes)])
+
+    # Nunca deixar duas legendas na tela ao mesmo tempo (o libass empilharia uma em cima da outra).
+    # Acontece quando o Whisper dá o mesmo início para duas palavras.
+    eventos.sort(key=lambda e: e[0])
+    limpos = []
+    for k, (ini, fim, txt) in enumerate(eventos):
+        if k + 1 < len(eventos):
+            fim = min(fim, eventos[k + 1][0])
+        a, b = _ts_ass(ini), _ts_ass(fim)
+        if b > a:  # descarta eventos que somem no arredondamento para centésimos
+            limpos.append(f"Dialogue: 0,{a},{b},Leg,,0,0,0,,{txt}")
+    linhas += limpos
     return "\n".join(linhas) + "\n"
 
 

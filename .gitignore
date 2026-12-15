@@ -3,3 +3,4 @@ __pycache__/
 saida/
 exemplos/reais/
 dados_whatsapp/
+.env

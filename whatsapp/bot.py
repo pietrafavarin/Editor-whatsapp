@@ -7,19 +7,26 @@ import subprocess
 import threading
 import traceback
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from editor.pipeline import processar
+from editor.pipeline import processar, refazer_legenda
 from editor.render import info_video
 
 from . import config, db, pagamentos
-from .planos import PLANOS, PLANO_PADRAO, TESTE_GRATIS_VIDEOS
+from .planos import (EXTRAS, HORAS_PARA_CORRIGIR, MAX_NA_FILA_POR_CLIENTE, PLANO_PADRAO, PLANOS,
+                     TESTE_GRATIS_VIDEOS)
 from .whatsapp_api import LIMITE_VIDEO_MB, cliente_whatsapp
 
 DURACAO_MAX = 180  # segundos por vídeo
 wa = cliente_whatsapp()
-fila: "queue.Queue[dict]" = queue.Queue()
+fila: "queue.Queue[int]" = queue.Queue()
 
+CORES = {"amarelo": "amarelo", "verde": "verde", "rosa": "rosa", "branco": "branco", "branca": "branco"}
+POSICOES = {"esquerda": 0.2, "centro": 0.5, "meio": 0.5, "direita": 0.8}
+TODOS_FORMATOS = ["reels", "feed", "quadrado", "youtube"]
+
+
+# ---------------------------------------------------------------- textos
 
 def _data(iso):
     return datetime.fromisoformat(iso).strftime("%d/%m")
@@ -34,11 +41,16 @@ def texto_ajuda(nome=None):
     return (f"{oi} Eu edito seus vídeos para Reels, TikTok e Shorts.\n\n"
             "*Como usar:* me mande o vídeo gravado (até 3 minutos). Em poucos minutos eu devolvo "
             "sem as pausas, sem os \"é, tipo, né\" e com legenda animada.\n\n"
-            "*Opções na legenda do vídeo:*\n"
-            "• Escreva um texto e ele vira o gancho no começo do vídeo\n"
-            "• #todos – recebe também os formatos feed, quadrado e YouTube\n"
-            "• #semlegenda – não coloca legenda\n\n"
-            "Comandos: *plano* (sua assinatura) · *assinar* (link de pagamento)")
+            "*Junto com o vídeo você pode escrever:*\n"
+            "• um texto: vira o gancho dos primeiros segundos\n"
+            "• #todos: recebe também feed, quadrado e YouTube\n"
+            "• #semlegenda: sem legenda\n\n"
+            "*Depois que receber:*\n"
+            "• *corrigir Goku por gloss*: arruma uma palavra da legenda (grátis)\n"
+            "• *refazer*: refaz o último vídeo com suas preferências novas (grátis)\n\n"
+            "*Preferências:* *cor* amarelo/verde/rosa/branco · *letras* maiúsculas/normais · "
+            "*posição* esquerda/centro/direita\n\n"
+            "*plano* mostra sua assinatura · *assinar* manda o link de pagamento")
 
 
 def texto_situacao(telefone):
@@ -48,8 +60,10 @@ def texto_situacao(telefone):
         return (f"✅ Plano {p['nome']} ativo até {_data(s['ativo_ate'])}.\n"
                 f"Restam {s['restantes']} vídeos este mês.")
     if s["motivo"] == "limite":
-        return (f"Você usou os {s['limite']} vídeos do mês. Para continuar, mande *assinar pro* "
-                f"e mude para o plano Pro ({PLANOS['pro']['videos_mes']} vídeos/mês).")
+        e = EXTRAS["extra10"]
+        return (f"Você usou os {s['limite']} vídeos do mês. Para continuar:\n"
+                f"• *extra*: {e['nome']} por {_reais(e['preco'])}\n"
+                f"• *assinar pro*: plano Pro com {PLANOS['pro']['videos_mes']} vídeos por mês")
     if s["motivo"] == "teste":
         return f"Você tem {s['restantes']} vídeo(s) grátis para testar. É só mandar!"
     if s["motivo"] == "vencido":
@@ -67,36 +81,131 @@ def texto_assinar(telefone, plano=PLANO_PADRAO):
             f"Assim que o pagamento cair, eu te aviso aqui. Outros planos: {outros}")
 
 
-def _admin(telefone, corpo):
+def texto_extra(telefone):
+    s = db.situacao(telefone)
+    if s["motivo"] not in ("ativo", "limite"):
+        return "O pacote extra é para quem já tem assinatura ativa. Mande *assinar* para começar."
+    e = EXTRAS["extra10"]
+    return (f"Pacote *{e['nome']}* por {_reais(e['preco'])}. Os vídeos extras valem enquanto sua "
+            f"assinatura estiver ativa.\nPague por Pix ou cartão:\n"
+            f"{pagamentos.link_pagamento(telefone, 'extra10')}")
+
+
+# ---------------------------------------------------------------- comandos
+
+def numero(txt):
+    """Só dígitos; acrescenta 55 quando vem só DDD + número."""
+    n = re.sub(r"\D", "", txt or "")
+    if len(n) in (10, 11):
+        n = "55" + n
+    return n
+
+
+def _admin(corpo):
     partes = corpo.split()
     cmd = partes[0].lower()
-    if cmd == "/ativar" and len(partes) >= 2:
-        plano = partes[2] if len(partes) > 2 and partes[2] in PLANOS else PLANO_PADRAO
-        num = re.sub(r"\D", "", partes[1])
+    resto = partes[1:]
+    plano = PLANO_PADRAO
+    if resto and resto[-1].lower() in PLANOS:
+        plano = resto.pop().lower()
+    num = numero(" ".join(resto))
+    if cmd in ("/ativar", "/desativar") and len(num) < 12:
+        return "Número inválido. Ex.: /ativar 11 99999-8888 pro"
+    if cmd == "/ativar":
         db.cliente(num)
         db.ativar(num, plano, f"manual-{uuid.uuid4().hex[:8]}", PLANOS[plano]["preco"])
-        wa.texto(num, f"✅ Pagamento confirmado! Plano {PLANOS[plano]['nome']} ativo. Pode mandar seus vídeos.")
+        avisar_ativacao(num, plano)
         return f"Ativado: {num} ({plano})."
-    if cmd == "/desativar" and len(partes) >= 2:
-        db.desativar(re.sub(r"\D", "", partes[1]))
-        return "Desativado."
+    if cmd == "/desativar":
+        db.desativar(num)
+        return f"Desativado: {num}."
     if cmd == "/clientes":
         linhas = [f"{c['telefone']} {c['nome'] or ''} – {c['plano'] or 'teste'} até "
                   f"{_data(c['ativo_ate']) if c['ativo_ate'] else '-'}" for c in db.listar()[:40]]
         return "\n".join(linhas) or "Nenhum cliente ainda."
-    return "Comandos: /ativar NUMERO [basico|pro] · /desativar NUMERO · /clientes"
+    if cmd == "/resumo":
+        e = db.estatisticas()
+        return (f"Clientes: {e['clientes']} ({e['ativos']} ativos)\nReceita no mês: {_reais(e['receita_mes'])}\n"
+                f"Vídeos no mês: {e['videos_mes']}\nNa fila agora: {e['na_fila']}\nErros em 7 dias: {e['erros_7d']}")
+    return "Comandos: /ativar NUMERO [basico|pro] · /desativar NUMERO · /clientes · /resumo"
+
+
+def avisar_ativacao(telefone, codigo):
+    if codigo in EXTRAS:
+        s = db.situacao(telefone)
+        wa.texto(telefone, f"✅ Pagamento confirmado! {EXTRAS[codigo]['nome']} liberados. "
+                           f"Agora você tem {s['restantes']} vídeos para usar.")
+        return
+    s = db.situacao(telefone)
+    wa.texto(telefone, f"✅ Pagamento confirmado! Plano {PLANOS[codigo]['nome']} ativo até "
+                       f"{_data(s['ativo_ate'])}. Pode mandar seus vídeos. 🎬")
+
+
+def avisar_admins(texto):
+    for adm in config.ADMINS:
+        try:
+            wa.texto(adm, "⚠️ " + texto)
+        except Exception:  # noqa: BLE001  (fora da janela de 24h a Meta recusa; o erro fica no painel)
+            pass
 
 
 def ler_opcoes(legenda):
     legenda = legenda or ""
     tags = {t.lower() for t in re.findall(r"#(\w+)", legenda)}
     titulo = re.sub(r"#\w+", "", legenda).strip() or None
-    formatos = ["reels", "feed", "quadrado", "youtube"] if "todos" in tags else ["reels"]
+    formatos = list(TODOS_FORMATOS) if "todos" in tags else ["reels"]
     for f in ("feed", "quadrado", "youtube"):
         if f in tags and f not in formatos:
             formatos.append(f)
     return {"titulo": titulo, "formatos": formatos, "legenda": "semlegenda" not in tags}
 
+
+def ler_correcoes(corpo):
+    """'corrigir Goku por gloss; trocar xis por x' -> [('Goku','gloss'), ('xis','x')]"""
+    corpo = re.sub(r"^\s*(corrigir|corrige|trocar|troca)\s*:?\s*", "", corpo, flags=re.I)
+    pares = []
+    for parte in re.split(r"[;\n]+", corpo):
+        m = re.match(r"\s*[\"“']?(.+?)[\"”']?\s+(?:por|->|=>|→)\s+[\"“']?(.+?)[\"”']?\s*$", parte, flags=re.I)
+        if m:
+            pares.append((m.group(1).strip(), m.group(2).strip()))
+    return pares
+
+
+def _preferencia(tel, baixo):
+    """Trata 'cor verde', 'letras normais', 'posição direita'. Devolve a resposta ou None."""
+    m = re.match(r"^(cor|letra|letras|posi[cç][aã]o)\s+(\w+)", baixo)
+    if not m:
+        return None
+    campo, valor = m.groups()
+    if campo == "cor":
+        if valor not in CORES:
+            return "Cores disponíveis: amarelo, verde, rosa ou branco. Ex.: *cor verde*"
+        db.salvar_preferencia(tel, cor=CORES[valor])
+        feito = f"cor {CORES[valor]}"
+    elif campo.startswith("letra"):
+        if valor.startswith("mai"):
+            db.salvar_preferencia(tel, maiusculas=1)
+            feito = "letras maiúsculas"
+        elif valor.startswith(("norm", "min")):
+            db.salvar_preferencia(tel, maiusculas=0)
+            feito = "letras normais"
+        else:
+            return "Use *letras maiúsculas* ou *letras normais*."
+    else:
+        if valor not in POSICOES:
+            return "Use *posição esquerda*, *posição centro* ou *posição direita*."
+        db.salvar_preferencia(tel, foco_x=POSICOES[valor])
+        feito = f"posição {valor} (para o corte vertical)"
+    return f"Anotado: {feito}. Vale para os próximos vídeos. Para aplicar no último, mande *refazer*."
+
+
+def _estilo_cliente(tel):
+    cl = db.cliente(tel)
+    return {"destaque": cl["cor"] or "amarelo", "maiusculas": bool(cl["maiusculas"]),
+            "foco_x": cl["foco_x"] if cl["foco_x"] is not None else 0.5}
+
+
+# ---------------------------------------------------------------- mensagens recebidas
 
 def receber(msg, nome=None):
     """Chamado para cada mensagem recebida (já sem duplicatas)."""
@@ -113,13 +222,18 @@ def receber(msg, nome=None):
     if midia:
         s = db.situacao(tel)
         if not s["pode"]:
-            wa.texto(tel, texto_situacao(tel) + "\n\n" + texto_assinar(tel) if s["motivo"] != "limite"
-                     else texto_situacao(tel))
+            texto = texto_situacao(tel)
+            if s["motivo"] != "limite":
+                texto += "\n\n" + texto_assinar(tel)
+            wa.texto(tel, texto)
+            return
+        if db.na_fila(tel) >= MAX_NA_FILA_POR_CLIENTE:
+            wa.texto(tel, "Você já tem vídeos sendo editados. Espere eles chegarem e mande o próximo. 🙏")
             return
         posicao = fila.qsize()
         espera = "" if posicao == 0 else f" Tem {posicao} vídeo(s) na sua frente."
         wa.texto(tel, f"🎬 Recebi! Editando agora, leva uns minutinhos.{espera}")
-        fila.put({"telefone": tel, "media_id": midia["id"], "opcoes": ler_opcoes(midia.get("caption"))})
+        fila.put(db.novo_trabalho(tel, "editar", midia["id"], ler_opcoes(midia.get("caption"))))
         return
 
     if tipo != "text":
@@ -129,12 +243,25 @@ def receber(msg, nome=None):
     corpo = msg["text"]["body"].strip()
     baixo = corpo.lower()
     if corpo.startswith("/") and tel in config.ADMINS:
-        wa.texto(tel, _admin(tel, corpo))
+        wa.texto(tel, _admin(corpo))
     elif baixo.startswith("assinar"):
         plano = next((k for k in PLANOS if k in baixo), PLANO_PADRAO)
         wa.texto(tel, texto_assinar(tel, plano))
+    elif baixo in ("extra", "extras", "pacote", "comprar"):
+        wa.texto(tel, texto_extra(tel))
     elif baixo in ("plano", "status", "assinatura", "saldo"):
         wa.texto(tel, texto_situacao(tel))
+    elif re.match(r"^(corrigir|corrige|trocar|troca)\b", baixo):
+        pares = ler_correcoes(corpo)
+        if not pares:
+            wa.texto(tel, "Escreva assim: *corrigir PALAVRA ERRADA por PALAVRA CERTA*\n"
+                          "Ex.: *corrigir Goku por gloss*. Para várias, separe com ponto e vírgula.")
+        else:
+            _pedir_refazer(tel, correcoes=pares)
+    elif baixo in ("refazer", "refaz", "de novo"):
+        _pedir_refazer(tel, correcoes=[])
+    elif (resp := _preferencia(tel, baixo)) is not None:
+        wa.texto(tel, resp)
     else:
         cl = db.cliente(tel)
         extra = ""
@@ -142,6 +269,18 @@ def receber(msg, nome=None):
             extra = f"\n\n🎁 Seus primeiros {TESTE_GRATIS_VIDEOS} vídeos são grátis."
         wa.texto(tel, texto_ajuda(cl["nome"]) + extra)
 
+
+def _pedir_refazer(tel, correcoes):
+    ultimo = db.ultimo_pronto(tel, HORAS_PARA_CORRIGIR)
+    if not ultimo:
+        wa.texto(tel, f"Não achei vídeo seu das últimas {HORAS_PARA_CORRIGIR} horas para refazer. "
+                      "Mande o vídeo de novo, por favor.")
+        return
+    fila.put(db.novo_trabalho(tel, "refazer", opcoes={"origem": ultimo["id"], "correcoes": correcoes}))
+    wa.texto(tel, "🔁 Certo! Refazendo seu último vídeo, já te mando.")
+
+
+# ---------------------------------------------------------------- processamento
 
 def _caber_no_whatsapp(caminho):
     """Recomprime se passar do limite de tamanho do WhatsApp."""
@@ -157,48 +296,168 @@ def _caber_no_whatsapp(caminho):
     return menor
 
 
-def editar(tarefa):
-    tel, op = tarefa["telefone"], tarefa["opcoes"]
-    pasta = os.path.join(config.DADOS, "trabalhos", f"{tel}_{uuid.uuid4().hex[:8]}")
+def _enviar_videos(tel, pasta_saida, videos, primeira_legenda):
+    for i, v in enumerate(videos):
+        arq = _caber_no_whatsapp(os.path.join(pasta_saida, v["arquivo"]))
+        wa.video(tel, arq, primeira_legenda if i == 0 else v["nome"])
+        if arq.endswith("_wa.mp4"):
+            os.remove(arq)
+
+
+def _rodape(tel):
+    s = db.situacao(tel)
+    if s["motivo"] == "teste":
+        saldo = f"Restam {s['restantes']} vídeo(s) grátis."
+    elif s["pode"]:
+        saldo = f"Restam {s['restantes']} vídeos este mês."
+    else:
+        saldo = texto_situacao(tel)
+    return (saldo + "\nAlguma palavra errada na legenda? Mande, por exemplo, *corrigir Goku por gloss* "
+            "(não gasta vídeo).")
+
+
+def _editar(t):
+    tel, op = t["telefone"], t["opcoes"]
+    pasta = os.path.join(config.DADOS, "trabalhos", f"{t['id']}_{tel}")
     os.makedirs(pasta, exist_ok=True)
+    bruto = os.path.join(pasta, "bruto.mp4")
     try:
-        bruto = wa.baixar_midia(tarefa["media_id"], os.path.join(pasta, "bruto.mp4"))
+        wa.baixar_midia(t["media_id"], bruto)
         dur = info_video(bruto)["duracao"]
         if dur > DURACAO_MAX:
             wa.texto(tel, f"Esse vídeo tem {int(dur // 60)}min{int(dur % 60):02d}s. Por enquanto eu edito "
                           f"vídeos de até {DURACAO_MAX // 60} minutos. Pode cortar e mandar de novo? 🙏")
+            db.atualizar_trabalho(t["id"], status="erro", erro="vídeo longo demais")
+            shutil.rmtree(pasta, ignore_errors=True)
             return
-        rel = processar(bruto, os.path.join(pasta, "saida"), formatos=op["formatos"],
-                        titulo=op["titulo"], legenda=op["legenda"])
+        saida = os.path.join(pasta, "saida")
+        rel = processar(bruto, saida, formatos=op["formatos"], titulo=op["titulo"], legenda=op["legenda"],
+                        manter_mestre=True, **_estilo_cliente(tel))
+        os.remove(bruto)  # o vídeo original do cliente não fica guardado
         db.registrar_uso(tel)
+        db.atualizar_trabalho(t["id"], status="pronto", pasta=pasta,
+                              relatorio={k: rel[k] for k in ("duracao_original", "duracao_final",
+                                                             "tempo_cortado", "cortes")})
         resumo = (f"✨ Pronto! {rel['duracao_original']:.0f}s → {rel['duracao_final']:.0f}s "
                   f"({rel['tempo_cortado']:.0f}s de pausas cortadas)")
-        for i, v in enumerate(rel["videos"]):
-            arq = _caber_no_whatsapp(os.path.join(pasta, "saida", v["arquivo"]))
-            wa.video(tel, arq, resumo if i == 0 else v["nome"])
-        s = db.situacao(tel)
-        rodape = (f"Restam {s['restantes']} vídeo(s) grátis." if s["motivo"] == "teste"
-                  else f"Restam {s['restantes']} vídeos este mês." if s["pode"]
-                  else texto_situacao(tel))
-        wa.texto(tel, rodape + "\nDica: escreva um texto junto com o próximo vídeo e ele vira o gancho "
-                      "dos primeiros segundos.")
-    except Exception:  # noqa: BLE001
+        _enviar_videos(tel, saida, rel["videos"], resumo)
+        wa.texto(tel, _rodape(tel))
+    except Exception as e:  # noqa: BLE001
         traceback.print_exc()
-        wa.texto(tel, "😕 Não consegui editar esse vídeo. Pode tentar mandar de novo? "
-                      "Se continuar, grave de novo ou mande como documento.")
-    finally:
-        # vídeos dos clientes não ficam guardados no servidor
         shutil.rmtree(pasta, ignore_errors=True)
+        db.atualizar_trabalho(t["id"], status="erro", erro=f"{type(e).__name__}: {e}"[:500])
+        wa.texto(tel, "😕 Não consegui editar esse vídeo e ele não foi descontado do seu plano. "
+                      "Pode tentar mandar de novo? Se continuar, mande como documento.")
+        avisar_admins(f"Erro ao editar vídeo de {tel} (trabalho {t['id']}): {e}"[:300])
+
+
+def _refazer(t):
+    tel, op = t["telefone"], t["opcoes"]
+    origem = db.trabalho(op["origem"])
+    try:
+        if not origem or not origem["pasta"] or not os.path.exists(os.path.join(origem["pasta"], "saida")):
+            wa.texto(tel, "Esse vídeo já não está mais guardado. Mande o vídeo de novo, por favor.")
+            db.atualizar_trabalho(t["id"], status="erro", erro="origem expirada")
+            return
+        saida = os.path.join(origem["pasta"], "saida")
+        correcoes = [tuple(par) for par in op["correcoes"]]
+        res = refazer_legenda(saida, correcoes=correcoes, estilo_novo=_estilo_cliente(tel))
+        if op["correcoes"] and res["trocas"] == 0:
+            nao = ", ".join(f"\"{de}\"" for de, _ in op["correcoes"])
+            wa.texto(tel, f"Não encontrei {nao} na legenda. Confira se escreveu igual aparece no vídeo. "
+                          "Ex.: *corrigir Goku por gloss*")
+            db.atualizar_trabalho(t["id"], status="erro", erro="palavra não encontrada")
+            return
+        db.atualizar_trabalho(t["id"], status="pronto")
+        msg = f"✅ Corrigido ({res['trocas']} troca(s))." if op["correcoes"] else "✅ Refeito com suas preferências."
+        _enviar_videos(tel, saida, res["videos"], msg)
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        db.atualizar_trabalho(t["id"], status="erro", erro=f"{type(e).__name__}: {e}"[:500])
+        wa.texto(tel, "😕 Não consegui refazer. Tente de novo em instantes.")
+        avisar_admins(f"Erro ao refazer vídeo de {tel} (trabalho {t['id']}): {e}"[:300])
+
+
+def executar(tid):
+    t = db.trabalho(tid)
+    if not t or t["status"] != "fila":
+        return
+    db.atualizar_trabalho(tid, status="processando")
+    (_editar if t["tipo"] == "editar" else _refazer)(t)
 
 
 def _trabalhador():
     while True:
-        t = fila.get()
+        tid = fila.get()
         try:
-            editar(t)
+            executar(tid)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
         finally:
             fila.task_done()
 
 
 def iniciar_trabalhador():
+    for tid in db.pendentes():  # retoma o que ficou parado se o servidor reiniciou
+        fila.put(tid)
     threading.Thread(target=_trabalhador, daemon=True).start()
+
+
+# ---------------------------------------------------------------- rotinas diárias
+
+MODELO_LEMBRETE = "lembrete_vencimento"   # nome do modelo a cadastrar na Meta (ver LEIA-ME)
+
+
+def _janela_aberta(tel):
+    ultima = db.ultima_mensagem(tel)
+    return bool(ultima) and datetime.now() - ultima < timedelta(hours=23)
+
+
+def enviar_lembretes():
+    """Avisa quem vence em até 3 dias e quem venceu ontem. Um aviso por situação."""
+    enviados = 0
+    for c in db.vencendo(3) + db.vencidos_recentes(2):
+        venc = datetime.fromisoformat(c["ativo_ate"])
+        vencido = venc < datetime.now()
+        chave = f"{'vencido' if vencido else 'vence'}-{venc.date().isoformat()}"
+        if c["ultimo_lembrete"] == chave:
+            continue
+        nome = (c["nome"] or "").split()[0] if c["nome"] else "tudo bem"
+        quando = "venceu" if vencido else "vence"
+        try:
+            if _janela_aberta(c["telefone"]):
+                wa.texto(c["telefone"], f"Oi, {nome}! Sua assinatura {quando} em {venc.strftime('%d/%m')}.\n\n"
+                         + texto_assinar(c["telefone"], c["plano"] or PLANO_PADRAO))
+            else:
+                # fora da janela de 24h só é permitido modelo aprovado; o cliente responde "assinar"
+                wa.modelo(c["telefone"], MODELO_LEMBRETE,
+                          [nome, config.NOME_SERVICO, quando, venc.strftime("%d/%m")])
+            db.marcar_lembrete(c["telefone"], chave)
+            enviados += 1
+        except Exception as e:  # noqa: BLE001
+            print("Lembrete falhou para", c["telefone"], e)
+    return enviados
+
+
+def limpar_antigos():
+    """Apaga os vídeos guardados para correção depois do prazo."""
+    n = 0
+    for t in db.pastas_antigas(HORAS_PARA_CORRIGIR):
+        shutil.rmtree(t["pasta"], ignore_errors=True)
+        db.atualizar_trabalho(t["id"], pasta=None)
+        n += 1
+    return n
+
+
+def fazer_backup(manter=14):
+    pasta = os.path.join(config.DADOS, "backups")
+    os.makedirs(pasta, exist_ok=True)
+    destino = os.path.join(pasta, f"clientes_{datetime.now():%Y-%m-%d}.db")
+    db.backup(destino)
+    for antigo in sorted(os.listdir(pasta))[:-manter]:
+        os.remove(os.path.join(pasta, antigo))
+    return destino
+
+
+def rotina_diaria():
+    return {"lembretes": enviar_lembretes(), "limpos": limpar_antigos(), "backup": fazer_backup()}

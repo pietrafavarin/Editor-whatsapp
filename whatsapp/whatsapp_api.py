@@ -48,6 +48,12 @@ class WhatsAppReal:
         return self._enviar({"to": para, "type": "video",
                              "video": {"id": up.json()["id"], "caption": legenda}})
 
+    def modelo(self, para, nome, parametros, idioma="pt_BR"):
+        """Mensagem de modelo aprovado pela Meta (única permitida fora da janela de 24h)."""
+        return self._enviar({"to": para, "type": "template",
+                             "template": {"name": nome, "language": {"code": idioma},
+                                          "components": _componentes(parametros)}})
+
     def documento(self, para, caminho, legenda=""):
         mime = "application/x-subrip" if caminho.endswith(".srt") else "text/plain"
         with open(caminho, "rb") as f:
@@ -58,6 +64,10 @@ class WhatsAppReal:
         return self._enviar({"to": para, "type": "document",
                              "document": {"id": up.json()["id"], "caption": legenda,
                                           "filename": os.path.basename(caminho)}})
+
+
+def _componentes(parametros):
+    return [{"type": "body", "parameters": [{"type": "text", "text": str(x)} for x in parametros]}]
 
 
 class WhatsAppFake:
@@ -85,6 +95,9 @@ class WhatsAppFake:
         shutil.copy(caminho, os.path.join(self.saida, nome))
         self._registrar(para, "video", arquivo=nome, legenda=legenda,
                         mb=round(os.path.getsize(caminho) / 1e6, 2))
+
+    def modelo(self, para, nome, parametros, idioma="pt_BR"):
+        self._registrar(para, "modelo", modelo=nome, parametros=[str(x) for x in parametros])
 
     def documento(self, para, caminho, legenda=""):
         nome = f"{para}_{os.path.basename(caminho)}"

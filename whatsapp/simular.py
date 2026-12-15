@@ -21,7 +21,7 @@ def mensagem(tipo, **conteudo):
 
 
 def main(videos):
-    app = criar_app().test_client()
+    app = criar_app(agendar=False).test_client()
     log = os.path.join(config.DADOS, "saida", "mensagens.jsonl")
     lidas = 0
 
@@ -57,6 +57,10 @@ def main(videos):
     enviar(mensagem("text", body="plano"), "plano")
     enviar(mensagem("video", id=videos[-1], caption="Meu primeiro microfone #todos"),
            "(vídeo do microfone com '#todos' e texto de gancho)")
+    enviar(mensagem("video", id=videos[0], caption="Testei na franja"), "(vídeo da franja de novo)")
+    enviar(mensagem("text", body="corrigir Goku por gloss"), "corrigir Goku por gloss")
+    enviar(mensagem("text", body="cor verde"), "cor verde")
+    enviar(mensagem("text", body="refazer"), "refazer")
 
 
 if __name__ == "__main__":

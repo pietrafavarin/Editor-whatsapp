@@ -3,80 +3,121 @@
 O cliente manda um vídeo no WhatsApp e recebe de volta o vídeo editado: sem pausas, sem vícios
 de linguagem, com legenda animada e, se pedir, em todos os formatos.
 
-## Como funciona para o cliente
+## O que o cliente pode fazer
 
-| O cliente manda | O robô responde |
+| O cliente manda | O robô faz |
 |---|---|
 | Qualquer texto ("oi") | Explica como usar e oferece 2 vídeos grátis |
-| Um vídeo | "Recebi!", e minutos depois o vídeo editado |
+| Um vídeo (até 3 min) | "Recebi!", e minutos depois o vídeo editado |
 | Vídeo com texto junto | O texto vira o gancho dos 3 primeiros segundos |
 | Vídeo com `#todos` | Também manda feed (4:5), quadrado (1:1) e YouTube (16:9) |
-| Vídeo com `#semlegenda` | Edita sem colocar legenda |
+| Vídeo com `#semlegenda` | Edita sem legenda |
+| `corrigir Goku por gloss` | Corrige a palavra na legenda do último vídeo e reenvia. Não gasta vídeo. Várias correções: separe com `;` |
+| `cor verde` (amarelo, verde, rosa, branco) | Muda a cor do destaque da legenda nos próximos vídeos |
+| `letras normais` / `letras maiúsculas` | Muda o estilo da legenda |
+| `posição direita` (esquerda, centro, direita) | Ajusta o corte vertical para quem não grava centralizado |
+| `refazer` | Refaz o último vídeo com as preferências novas. Não gasta vídeo |
 | `plano` | Até quando a assinatura vale e quantos vídeos restam |
-| `assinar` / `assinar pro` | Link de pagamento do Mercado Pago (Pix ou cartão) |
+| `assinar` / `assinar pro` | Link de pagamento (Pix ou cartão) |
+| `extra` | Link do pacote de +10 vídeos, para quem passou do limite do mês |
+
+Correções e "refazer" funcionam por 24 horas depois da entrega. Depois disso, o vídeo é apagado do servidor.
+
+## Planos e preços
+
+Em `whatsapp/planos.py`: Básico R$ 49 (20 vídeos), Pro R$ 99 (60 vídeos), pacote extra
++10 vídeos por R$ 29, 2 vídeos grátis de teste. Mude os valores ali quando quiser.
 
 ## Controle de pagamento
 
 - Cada cliente é identificado pelo número de WhatsApp.
 - O link de pagamento leva o número junto. Quando o Mercado Pago confirma, o robô ativa
   30 dias e avisa o cliente. Renovando antes de vencer, os dias se somam.
-- Sem assinatura ativa, ou depois do limite do mês, o robô não edita e manda o link.
-- Os planos (preço e limite de vídeos) ficam em `whatsapp/planos.py`.
+- Sem assinatura ativa ou depois do limite, o robô não edita e manda o link.
+- Se a edição falhar, o vídeo não é descontado. O cliente recebe um aviso, e você também.
 
-### Controle manual (para começar sem Mercado Pago)
+## Painel de administração
 
-```bash
-python -m whatsapp.admin clientes                      # lista quem está ativo
-python -m whatsapp.admin ativar 5511999998888 basico   # recebeu um Pix direto
-python -m whatsapp.admin desativar 5511999998888
-```
+Abra `https://SEU-ENDERECO/painel` (usuário `admin`, senha em `PAINEL_SENHA`). Funciona no celular. Mostra:
+- assinantes ativos, receita do mês, vídeos editados, fila e erros;
+- todos os clientes, com situação e uso, e botão para desativar;
+- um formulário para **ativar manualmente** quem pagou por Pix direto para você;
+- os últimos vídeos e pagamentos;
+- botões para rodar a rotina diária e baixar uma cópia do banco de dados.
 
-Se o seu número estiver em `ADMINS`, você também pode mandar pelo próprio WhatsApp:
-`/ativar 5511999998888 pro`, `/desativar 5511999998888`, `/clientes`.
+Também dá para administrar pelo WhatsApp, se o seu número estiver em `ADMINS`:
+`/ativar 11 99999-8888 pro`, `/desativar 11 99999-8888`, `/clientes`, `/resumo`.
+
+## Rotina diária automática (todo dia às `HORA_ROTINA`, padrão 10h)
+
+1. **Lembretes:** avisa quem vence em até 3 dias e quem venceu nos últimos 2 dias, uma vez para cada situação.
+2. **Limpeza:** apaga os vídeos com mais de 24 horas.
+3. **Backup:** salva uma cópia do banco em `/dados/backups` e mantém as últimas 14.
+
+### Modelo de mensagem para a Meta aprovar (obrigatório para os lembretes)
+
+O WhatsApp só deixa mandar mensagem livre até 24h depois da última mensagem do cliente. Fora disso,
+só com um modelo aprovado. No WhatsApp Manager, crie:
+
+- **Nome:** `lembrete_vencimento`
+- **Categoria:** Utilidade
+- **Idioma:** Português (BR)
+- **Texto:**
+  `Oi, {{1}}! Sua assinatura do {{2}} {{3}} em {{4}}. Para renovar, responda *assinar* aqui nesta conversa.`
+- **Exemplo das variáveis:** `Maria`, `Editor`, `vence`, `20/01`
+
+Quando o cliente responde "assinar", a janela de 24h abre e o robô manda o link.
 
 ## Testar sem WhatsApp real
 
 ```bash
-python -m whatsapp.simular caminho/video1.mp4 caminho/video2.mp4
+python -m pytest tests -q                       # 21 testes automáticos (5 segundos)
+python -m whatsapp.simular video1.mp4 video2.mp4  # conversa completa com edição de verdade
 ```
-
-Ele simula a conversa inteira (teste grátis, bloqueio, pagamento, vídeo com `#todos`). As respostas
-ficam em `dados_whatsapp/saida/`.
 
 ## Colocar no ar
 
-1. **Servidor:** uma máquina Linux com ffmpeg e Python, com endereço https público
-   (por exemplo Railway, Render, Fly.io ou uma VPS). Custo estimado: R$ 100 a 300 por mês no começo.
-   Rodar: `python -m whatsapp.servidor`.
-2. **WhatsApp (Meta):**
-   1. Crie uma conta no Meta Business e um app em developers.facebook.com com o produto WhatsApp.
-   2. Cadastre e verifique um número exclusivo para o robô. Ele não pode estar em uso no WhatsApp comum.
-   3. Em WhatsApp > Configuração > Webhook, coloque `https://SEU-ENDERECO/webhook/whatsapp`, use o
-      mesmo texto de `WA_VERIFY_TOKEN` e assine o campo `messages`.
-   4. Gere um token de acesso permanente (usuário do sistema no Business Manager).
-3. **Mercado Pago:** crie as credenciais de produção em mercadopago.com.br/developers. O endereço
-   de aviso é enviado automaticamente em cada link.
-4. **Variáveis de ambiente no servidor:**
+### 1. Contas a criar
+
+1. **Meta:** conta no Meta Business e um app em developers.facebook.com com o produto WhatsApp.
+   Use um número exclusivo para o robô (não pode estar em uso no WhatsApp comum). Gere um token
+   permanente (usuário do sistema no Business Manager) e anote o ID do número e a chave secreta do app.
+2. **Mercado Pago:** credenciais de produção em mercadopago.com.br/developers (Access Token).
+3. **Hospedagem** com Docker e disco permanente. Opções: Railway, Render, Fly.io ou uma VPS.
+   Custo estimado: R$ 100 a 300 por mês no começo. Recomendado: 2 vCPUs e 4 GB de memória.
+
+### 2. Subir o robô
+
+- **Railway, Render ou Fly.io:** conecte o repositório do GitHub. Eles usam o `Dockerfile` automaticamente.
+  Crie um disco permanente montado em `/dados` e preencha as variáveis abaixo.
+- **VPS:** copie `.env.exemplo` para `.env`, preencha e rode `docker compose up -d --build`.
 
 | Variável | O que é |
 |---|---|
 | `MODO` | `real` |
+| `NOME_SERVICO` | Nome que aparece nas mensagens e no pagamento |
+| `URL_PUBLICA` | Endereço https do servidor |
 | `WA_TOKEN` | Token permanente da Meta |
-| `WA_PHONE_NUMBER_ID` | ID do número (aparece no painel da Meta) |
+| `WA_PHONE_NUMBER_ID` | ID do número (painel da Meta) |
 | `WA_VERIFY_TOKEN` | Um texto qualquer, igual ao cadastrado no webhook |
-| `WA_APP_SECRET` | Chave secreta do app da Meta (valida que a mensagem veio mesmo da Meta) |
+| `WA_APP_SECRET` | Chave secreta do app da Meta (garante que a mensagem veio mesmo da Meta) |
 | `MP_ACCESS_TOKEN` | Access token de produção do Mercado Pago |
-| `URL_PUBLICA` | Endereço do servidor, ex.: `https://editor.seudominio.com.br` |
-| `ADMINS` | Seu número, ex.: `5511999998888` |
+| `ADMINS` | Seu número com 55 e DDD |
+| `PAINEL_SENHA` | Senha do painel |
+| `HORA_ROTINA` | Hora da rotina diária (padrão 10) |
+| `TZ` | `America/Sao_Paulo` |
 
-## Limites e custos a conhecer
+### 3. Ligar o webhook na Meta
 
-- **Janela de 24 horas:** o WhatsApp só permite mensagem livre até 24h depois da última mensagem do
-  cliente. Isso cobre as respostas normais. Lembretes de vencimento (`python -m whatsapp.admin lembretes`)
-  fora dessa janela precisam de um modelo de mensagem aprovado pela Meta. Isso ainda não foi feito.
-- **Custos da Meta:** a Meta cobra por algumas conversas, conforme a tabela dela para o Brasil.
-  Confira os valores atuais no site da Meta.
+Em WhatsApp > Configuração > Webhook: URL `https://SEU-ENDERECO/webhook/whatsapp`, o mesmo texto de
+`WA_VERIFY_TOKEN`, e assine o campo `messages`. Depois, mande "oi" para o número do robô.
+
+## Limites a conhecer
+
+- **Velocidade:** um vídeo por vez, cerca de 1 minuto por vídeo de 30 segundos num servidor simples. Com muitos
+  clientes ao mesmo tempo, aumente a máquina.
 - **Tamanho:** o WhatsApp aceita vídeos de até 16 MB. O robô recomprime automaticamente quando passa.
-- **Duração:** vídeos de até 3 minutos (ajustável em `bot.py`).
-- **Velocidade:** um vídeo por vez. Num servidor simples, cerca de 1 minuto por vídeo de 30 segundos.
-- **Privacidade:** os vídeos dos clientes são apagados do servidor logo depois do envio.
+- **Custos da Meta:** a Meta cobra por algumas conversas, conforme a tabela dela para o Brasil.
+- **Privacidade:** o vídeo original do cliente é apagado assim que a edição termina; o editado, em 24 horas.
+- **Não testado aqui:** a conexão com a Meta e o Mercado Pago de verdade, e a montagem da imagem Docker.
+  Esta sessão não tem acesso a esses serviços. Todo o resto foi testado com simulação e com vídeos reais.

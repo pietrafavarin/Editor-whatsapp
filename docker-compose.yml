@@ -1,0 +1,10 @@
+# Para rodar numa VPS:  docker compose up -d --build
+services:
+  robo:
+    build: .
+    env_file: .env
+    ports: ["8000:8000"]
+    volumes: ["dados:/dados"]
+    restart: unless-stopped
+volumes:
+  dados:

@@ -3,18 +3,29 @@
 Endereços:
   GET/POST /webhook/whatsapp     – cadastrar na Meta (WhatsApp > Configuração > Webhook)
   POST     /webhook/mercadopago  – avisos de pagamento
+  GET      /painel               – painel de administração (usuário admin + PAINEL_SENHA)
+  GET      /saude                – para o serviço de hospedagem saber que está no ar
   GET      /simular-pagamento    – só no modo de simulação
 """
 import hashlib
 import hmac
 import os
+import threading
+import time
+from datetime import datetime
 
 from flask import Flask, abort, request
 
 from . import bot, config, db, pagamentos
-from .planos import PLANOS
+from .painel import painel
 
 app = Flask(__name__)
+app.register_blueprint(painel)
+
+
+@app.get("/saude")
+def saude():
+    return {"ok": True, "fila": bot.fila.qsize()}
 
 
 @app.get("/webhook/whatsapp")
@@ -52,12 +63,10 @@ def receber():
     return "ok"  # responder rápido; a edição roda na fila
 
 
-def _avisar_ativacao(res):
+def _confirmar(pag):
+    res = pagamentos.confirmar(pag)
     if res:
-        tel, plano = res
-        s = db.situacao(tel)
-        bot.wa.texto(tel, f"✅ Pagamento confirmado! Plano {PLANOS[plano]['nome']} ativo até "
-                          f"{bot._data(s['ativo_ate'])}. Pode mandar seus vídeos. 🎬")
+        bot.avisar_ativacao(*res)
 
 
 @app.post("/webhook/mercadopago")
@@ -66,7 +75,8 @@ def mercadopago():
     tipo = d.get("type") or request.args.get("type") or request.args.get("topic")
     pid = (d.get("data") or {}).get("id") or request.args.get("data.id") or request.args.get("id")
     if tipo == "payment" and pid:
-        _avisar_ativacao(pagamentos.confirmar(pagamentos.consultar(str(pid))))
+        # o aviso só diz "algo mudou"; o status real é consultado direto no Mercado Pago
+        _confirmar(pagamentos.consultar(str(pid)))
     return "ok"
 
 
@@ -75,17 +85,38 @@ def simular_pagamento():
     if config.MODO == "real":
         abort(404)
     ref = request.args["ref"]
-    plano = ref.split("|")[1]
-    _avisar_ativacao(pagamentos.confirmar({"id": "sim-" + ref.split("|")[2], "status": "approved",
-                                           "ref": ref, "valor": PLANOS[plano]["preco"]}))
+    preco = pagamentos._produto(ref.split("|")[1])[0]
+    _confirmar({"id": "sim-" + ref.split("|")[2], "status": "approved", "ref": ref, "valor": preco})
     return "Pagamento simulado aprovado. Pode fechar esta página."
 
 
-def criar_app():
+def _agendador():
+    """Roda lembretes, limpeza e backup uma vez por dia, na HORA_ROTINA."""
+    ultimo = None
+    while True:
+        agora = datetime.now()
+        if agora.hour == config.HORA_ROTINA and ultimo != agora.date():
+            ultimo = agora.date()
+            try:
+                print("Rotina diária:", bot.rotina_diaria(), flush=True)
+            except Exception as e:  # noqa: BLE001
+                print("Rotina diária falhou:", e, flush=True)
+        time.sleep(300)
+
+
+def criar_app(agendar=True):
     db.iniciar()
     bot.iniciar_trabalhador()
+    if agendar:
+        threading.Thread(target=_agendador, daemon=True).start()
     return app
 
 
 if __name__ == "__main__":
-    criar_app().run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
+    porta = int(os.environ.get("PORT", 8000))
+    try:
+        from waitress import serve  # servidor de produção (um processo só: a fila vive nele)
+        print(f"Robô no ar na porta {porta} (modo {config.MODO})", flush=True)
+        serve(criar_app(), host="0.0.0.0", port=porta, threads=8)
+    except ImportError:
+        criar_app().run(host="0.0.0.0", port=porta, threaded=True)

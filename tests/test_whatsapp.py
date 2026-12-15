@@ -1,0 +1,236 @@
+import json
+import os
+from datetime import datetime, timedelta
+
+import pytest
+
+from whatsapp import bot, config, db, pagamentos
+from whatsapp.planos import PLANOS, TESTE_GRATIS_VIDEOS
+
+TEL = "5511988887777"
+n = 0
+
+
+def msg(tipo, **conteudo):
+    global n
+    n += 1
+    return {"from": TEL, "id": f"wamid.T{n}", "type": tipo, tipo: conteudo}
+
+
+def respostas():
+    """Mensagens enviadas pelo robô até agora."""
+    log = os.path.join(config.DADOS, "saida", "mensagens.jsonl")
+    if not os.path.exists(log):
+        return []
+    return [json.loads(l) for l in open(log, encoding="utf-8")]
+
+
+def ultima_texto():
+    return [r for r in respostas() if r["tipo"] == "texto"][-1]["texto"]
+
+
+def rodar_fila():
+    while not bot.fila.empty():
+        bot.executar(bot.fila.get())
+
+
+def mandar_video(legenda=None, ambiente=None):
+    conteudo = {"id": ambiente["video"]}
+    if legenda:
+        conteudo["caption"] = legenda
+    bot.receber(msg("video", **conteudo), "Maria Teste")
+    rodar_fila()
+
+
+def test_teste_gratis_e_bloqueio(ambiente):
+    for _ in range(TESTE_GRATIS_VIDEOS):
+        mandar_video(ambiente=ambiente)
+    assert sum(r["tipo"] == "video" for r in respostas()) == TESTE_GRATIS_VIDEOS
+    mandar_video(ambiente=ambiente)
+    assert sum(r["tipo"] == "video" for r in respostas()) == TESTE_GRATIS_VIDEOS  # não editou o 3º
+    assert "simular-pagamento" in ultima_texto()
+
+
+def test_pagamento_ativa_e_conta_uso(ambiente):
+    ref = f"{TEL}|basico|abc"
+    assert pagamentos.confirmar({"id": "1", "status": "approved", "ref": ref, "valor": 49.0})
+    assert not pagamentos.confirmar({"id": "1", "status": "approved", "ref": ref, "valor": 49.0})  # repetido
+    s = db.situacao(TEL)
+    assert s["motivo"] == "ativo" and s["restantes"] == PLANOS["basico"]["videos_mes"]
+    mandar_video("Meu gancho #todos", ambiente)
+    videos = [r for r in respostas() if r["tipo"] == "video"]
+    assert len(videos) == 4
+    assert db.situacao(TEL)["restantes"] == PLANOS["basico"]["videos_mes"] - 1
+
+
+@pytest.mark.parametrize("pag", [
+    {"id": "2", "status": "pending", "ref": f"{TEL}|basico|x", "valor": 49.0},
+    {"id": "3", "status": "approved", "ref": f"{TEL}|pro|x", "valor": 1.0},
+    {"id": "4", "status": "approved", "ref": "lixo", "valor": 49.0},
+])
+def test_pagamentos_invalidos_nao_ativam(ambiente, pag):
+    assert pagamentos.confirmar(pag) is None
+    assert db.situacao(TEL)["motivo"] == "teste"
+
+
+def test_renovacao_soma_dias(ambiente):
+    pagamentos.confirmar({"id": "a", "status": "approved", "ref": f"{TEL}|basico|1", "valor": 49})
+    fim1 = datetime.fromisoformat(db.situacao(TEL)["ativo_ate"])
+    pagamentos.confirmar({"id": "b", "status": "approved", "ref": f"{TEL}|basico|2", "valor": 49})
+    fim2 = datetime.fromisoformat(db.situacao(TEL)["ativo_ate"])
+    assert (fim2 - fim1).days == 30
+
+
+def test_limite_e_pacote_extra(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "basico", "m1", 49)
+    with db._con() as c:
+        c.execute("UPDATE clientes SET mes_ref=?, videos_mes=? WHERE telefone=?",
+                  (datetime.now().strftime("%Y-%m"), PLANOS["basico"]["videos_mes"], TEL))
+    mandar_video(ambiente=ambiente)
+    assert "extra" in ultima_texto()
+    assert pagamentos.confirmar({"id": "e1", "status": "approved", "ref": f"{TEL}|extra10|z", "valor": 29.0})
+    assert db.situacao(TEL)["restantes"] == 10
+    mandar_video(ambiente=ambiente)
+    assert db.situacao(TEL)["restantes"] == 9
+
+
+def test_corrigir_legenda_nao_gasta_video(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "basico", "m1", 49)
+    mandar_video(ambiente=ambiente)
+    antes = db.situacao(TEL)["restantes"]
+    bot.receber(msg("text", body="corrigir Goku por gloss"))
+    rodar_fila()
+    assert ambiente["refazer"][-1]["correcoes"] == [("Goku", "gloss")]
+    assert respostas()[-1]["tipo"] == "video" and "Corrigido" in respostas()[-1]["legenda"]
+    assert db.situacao(TEL)["restantes"] == antes
+    bot.receber(msg("text", body="corrigir xyz por abc"))
+    rodar_fila()
+    assert "Não encontrei" in ultima_texto()
+    bot.receber(msg("text", body="corrigir sem formato"))
+    assert "Escreva assim" in ultima_texto()
+
+
+def test_ler_correcoes():
+    assert bot.ler_correcoes("corrigir Goku por gloss") == [("Goku", "gloss")]
+    assert bot.ler_correcoes("trocar \"o Goku\" por \"um gloss\"; xis -> x") == [("o Goku", "um gloss"), ("xis", "x")]
+
+
+def test_preferencias_e_refazer(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "basico", "m1", 49)
+    mandar_video(ambiente=ambiente)
+    bot.receber(msg("text", body="cor verde"))
+    assert "Anotado" in ultima_texto()
+    bot.receber(msg("text", body="posição direita"))
+    bot.receber(msg("text", body="letras normais"))
+    bot.receber(msg("text", body="refazer"))
+    rodar_fila()
+    assert ambiente["refazer"][-1]["estilo"] == {"destaque": "verde", "maiusculas": False, "foco_x": 0.8}
+    bot.receber(msg("text", body="cor roxo"))
+    assert "Cores disponíveis" in ultima_texto()
+
+
+def test_refazer_sem_video_recente(ambiente):
+    bot.receber(msg("text", body="refazer"))
+    assert "Não achei vídeo" in ultima_texto()
+
+
+def test_fila_retoma_apos_reinicio(ambiente):
+    db.cliente(TEL)
+    tid = db.novo_trabalho(TEL, "editar", ambiente["video"], bot.ler_opcoes(""))
+    db.atualizar_trabalho(tid, status="processando")  # servidor caiu no meio
+    assert tid in db.pendentes()
+    rodar_fila()
+    bot.executar(tid)
+    assert db.trabalho(tid)["status"] == "pronto"
+
+
+def test_erro_avisa_cliente_e_admin_sem_descontar(ambiente, monkeypatch):
+    def quebra(*a, **k):
+        raise RuntimeError("falha de teste")
+    monkeypatch.setattr(bot, "processar", quebra)
+    mandar_video(ambiente=ambiente)
+    textos = [r for r in respostas() if r["tipo"] == "texto"]
+    assert any("não foi descontado" in r["texto"] for r in textos)
+    assert any(r["para"] == "5511900000001" and "Erro" in r["texto"] for r in textos)
+    assert db.situacao(TEL)["restantes"] == TESTE_GRATIS_VIDEOS
+
+
+def test_limite_de_fila_por_cliente(ambiente):
+    for _ in range(4):
+        bot.receber(msg("video", id=ambiente["video"]))
+    assert "Espere eles chegarem" in ultima_texto()
+    rodar_fila()
+
+
+def test_lembretes_dentro_e_fora_da_janela(ambiente):
+    db.cliente(TEL, "Maria")
+    db.ativar(TEL, "basico", "m1", 49, dias=1)
+    db.mensagem_nova("x1", TEL)  # falou agora: janela aberta -> texto com link
+    assert bot.enviar_lembretes() == 1
+    assert "vence" in ultima_texto() and "simular-pagamento" in ultima_texto()
+    assert bot.enviar_lembretes() == 0  # não repete
+    outro = "5511977776666"
+    db.cliente(outro, "João")
+    db.ativar(outro, "basico", "m2", 49, dias=2)  # nunca falou: só modelo aprovado
+    assert bot.enviar_lembretes() == 1
+    assert respostas()[-1]["tipo"] == "modelo" and respostas()[-1]["para"] == outro
+
+
+def test_limpeza_e_backup(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "basico", "m1", 49)
+    mandar_video(ambiente=ambiente)
+    t = db.ultimo_pronto(TEL, 24)
+    assert os.path.isdir(t["pasta"])
+    with db._con() as c:
+        c.execute("UPDATE trabalhos SET concluido_em=?", ((datetime.now() - timedelta(hours=25)).isoformat(),))
+    assert bot.limpar_antigos() == 1 and not os.path.exists(t["pasta"])
+    assert os.path.getsize(bot.fazer_backup()) > 0
+
+
+def test_admin_pelo_whatsapp(ambiente):
+    bot.receber({"from": "5511900000001", "id": "adm1", "type": "text", "text": {"body": "/ativar 11 98888-7777 pro"}})
+    assert db.situacao("5511988887777")["plano"] == "pro"
+    bot.receber({"from": "5511900000001", "id": "adm2", "type": "text", "text": {"body": "/ativar 123"}})
+    assert "Número inválido" in ultima_texto()
+    bot.receber({"from": TEL, "id": "naoadm", "type": "text", "text": {"body": "/ativar 5511 pro"}})
+    assert "Eu edito seus vídeos" in ultima_texto()  # quem não é admin não ativa nada
+
+
+def test_servidor_webhooks_e_painel(ambiente, monkeypatch):
+    from whatsapp.servidor import app, criar_app
+    criar_app(agendar=False)
+    cli = app.test_client()
+    assert cli.get(f"/webhook/whatsapp?hub.mode=subscribe&hub.verify_token={config.WA_VERIFY_TOKEN}"
+                   "&hub.challenge=9").data == b"9"
+    corpo = {"entry": [{"changes": [{"value": {"contacts": [{"wa_id": TEL, "profile": {"name": "Ana"}}],
+                                                "messages": [{"from": TEL, "id": "w1", "type": "text",
+                                                              "text": {"body": "oi"}}]}}]}]}
+    cli.post("/webhook/whatsapp", json=corpo)
+    cli.post("/webhook/whatsapp", json=corpo)  # reenvio da Meta
+    assert sum("Eu edito seus vídeos" in r.get("texto", "") for r in respostas()) == 1
+    monkeypatch.setattr(pagamentos, "consultar",
+                        lambda pid: {"id": pid, "status": "approved", "ref": f"{TEL}|pro|q", "valor": 99.0})
+    cli.post("/webhook/mercadopago", json={"type": "payment", "data": {"id": "77"}})
+    assert db.situacao(TEL)["plano"] == "pro"
+    # painel
+    assert cli.get("/painel").status_code == 401
+    auth = {"Authorization": "Basic " + __import__("base64").b64encode(b"admin:senha-teste").decode()}
+    pag = cli.get("/painel", headers=auth)
+    assert pag.status_code == 200 and "Ana" in pag.data.decode()
+    assert cli.post("/painel/ativar", headers=auth, data={"telefone": "21977776666", "plano": "basico"}).status_code == 403
+    from whatsapp.painel import _token
+    r = cli.post("/painel/ativar", headers=auth, data={"telefone": "21977776666", "plano": "basico", "t": _token()})
+    assert r.status_code == 302 and db.situacao("5521977776666")["motivo"] == "ativo"
+    assert cli.get("/painel/backup", headers=auth).status_code == 200
+
+
+def test_nome_com_html_nao_quebra_painel(ambiente):
+    from whatsapp.servidor import app
+    db.cliente("5511911112222", "<script>alert(1)</script>")
+    auth = {"Authorization": "Basic " + __import__("base64").b64encode(b"admin:senha-teste").decode()}
+    html = app.test_client().get("/painel", headers=auth).data.decode()
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html

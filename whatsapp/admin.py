@@ -3,7 +3,7 @@
   python -m whatsapp.admin clientes
   python -m whatsapp.admin ativar 5511999998888 basico      # recebeu Pix na mão
   python -m whatsapp.admin desativar 5511999998888
-  python -m whatsapp.admin lembretes                         # avisa quem vence em até 3 dias
+  python -m whatsapp.admin rotina                            # lembretes + limpeza + backup agora
 """
 import re
 import sys
@@ -29,20 +29,16 @@ def main(args):
         db.ativar(tel, plano, f"manual-{uuid.uuid4().hex[:8]}", PLANOS[plano]["preco"])
         print("Ativado:", tel, plano, "até", db.situacao(tel)["ativo_ate"][:10])
         try:
-            from .bot import wa
-            wa.texto(tel, f"✅ Pagamento confirmado! Plano {PLANOS[plano]['nome']} ativo. Pode mandar seus vídeos.")
+            from .bot import avisar_ativacao
+            avisar_ativacao(tel, plano)
         except Exception as e:  # noqa: BLE001
             print("Aviso: não consegui mandar a mensagem de confirmação:", e)
     elif args[0] == "desativar":
         db.desativar(re.sub(r"\D", "", args[1]))
         print("Desativado.")
-    elif args[0] == "lembretes":
-        from .bot import texto_assinar, wa
-        for c in db.vencendo(3):
-            data = datetime.fromisoformat(c["ativo_ate"]).strftime("%d/%m")
-            wa.texto(c["telefone"], f"Oi! Sua assinatura vence em {data}. Para não ficar sem edição:\n\n"
-                     + texto_assinar(c["telefone"], c["plano"]))
-            print("Lembrete enviado para", c["telefone"])
+    elif args[0] == "rotina":
+        from .bot import rotina_diaria
+        print(rotina_diaria())
     else:
         print(__doc__)
 

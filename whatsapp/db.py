@@ -5,7 +5,9 @@ import threading
 from datetime import datetime, timedelta
 
 from . import config
-from .planos import PLANOS, TESTE_GRATIS_VIDEOS
+import json
+
+from .planos import EXTRAS, PLANOS, TESTE_GRATIS_VIDEOS
 
 _lock = threading.Lock()
 
@@ -39,12 +41,32 @@ def iniciar():
             status TEXT,
             criado_em TEXT
         );
+        CREATE TABLE IF NOT EXISTS trabalhos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telefone TEXT,
+            tipo TEXT,                 -- 'editar' ou 'refazer'
+            media_id TEXT,
+            opcoes TEXT,               -- JSON
+            status TEXT,               -- fila, processando, pronto, erro
+            pasta TEXT,
+            relatorio TEXT,            -- JSON
+            erro TEXT,
+            criado_em TEXT,
+            concluido_em TEXT
+        );
         CREATE TABLE IF NOT EXISTS mensagens (
             id TEXT PRIMARY KEY,       -- id da mensagem do WhatsApp (evita processar 2x)
             telefone TEXT,
             criado_em TEXT
         );
         """)
+        # colunas novas em bancos já existentes
+        existentes = {r[1] for r in c.execute("PRAGMA table_info(clientes)")}
+        for col, tipo in (("cor", "TEXT DEFAULT 'amarelo'"), ("maiusculas", "INTEGER DEFAULT 1"),
+                          ("foco_x", "REAL DEFAULT 0.5"), ("total_videos", "INTEGER DEFAULT 0"),
+                          ("ultimo_lembrete", "TEXT")):
+            if col not in existentes:
+                c.execute(f"ALTER TABLE clientes ADD COLUMN {col} {tipo}")
 
 
 def _agora():
@@ -98,8 +120,8 @@ def registrar_uso(telefone):
     mes = _agora().strftime("%Y-%m")
     with _lock, _con() as c:
         if sit["motivo"] == "teste":
-            c.execute("UPDATE clientes SET videos_gratis_usados = videos_gratis_usados + 1 WHERE telefone=?",
-                      (telefone,))
+            c.execute("UPDATE clientes SET videos_gratis_usados = videos_gratis_usados + 1, "
+                      "total_videos = total_videos + 1 WHERE telefone=?", (telefone,))
             return
         r = c.execute("SELECT mes_ref, videos_mes, extras, plano FROM clientes WHERE telefone=?",
                       (telefone,)).fetchone()
@@ -110,6 +132,7 @@ def registrar_uso(telefone):
         else:
             c.execute("UPDATE clientes SET mes_ref=?, videos_mes=? WHERE telefone=?",
                       (mes, usados + 1, telefone))
+        c.execute("UPDATE clientes SET total_videos = total_videos + 1 WHERE telefone=?", (telefone,))
 
 
 def ativar(telefone, plano, pagamento_id, valor, dias=None):
@@ -145,3 +168,140 @@ def vencendo(em_dias=3):
     with _lock, _con() as c:
         return [dict(r) for r in c.execute(
             "SELECT * FROM clientes WHERE ativo_ate BETWEEN ? AND ?", (_agora().isoformat(), lim))]
+
+
+def comprar_extra(telefone, pacote, pagamento_id, valor):
+    with _lock, _con() as c:
+        if c.execute("SELECT 1 FROM pagamentos WHERE id=? AND status='aprovado'", (pagamento_id,)).fetchone():
+            return False
+        c.execute("UPDATE clientes SET extras = extras + ? WHERE telefone=?", (EXTRAS[pacote]["videos"], telefone))
+        c.execute("INSERT OR REPLACE INTO pagamentos VALUES (?,?,?,?,?,?)",
+                  (pagamento_id, telefone, pacote, valor, "aprovado", _agora().isoformat()))
+        return True
+
+
+def salvar_preferencia(telefone, **campos):
+    permitidos = {"cor", "maiusculas", "foco_x"}
+    with _lock, _con() as c:
+        for k, v in campos.items():
+            if k in permitidos:
+                c.execute(f"UPDATE clientes SET {k}=? WHERE telefone=?", (v, telefone))
+
+
+# ---------- fila de trabalhos (sobrevive a reinício do servidor) ----------
+
+def novo_trabalho(telefone, tipo, media_id=None, opcoes=None):
+    with _lock, _con() as c:
+        cur = c.execute("INSERT INTO trabalhos (telefone, tipo, media_id, opcoes, status, criado_em) "
+                        "VALUES (?,?,?,?, 'fila', ?)",
+                        (telefone, tipo, media_id, json.dumps(opcoes or {}, ensure_ascii=False),
+                         _agora().isoformat()))
+        return cur.lastrowid
+
+
+def trabalho(tid):
+    with _lock, _con() as c:
+        r = c.execute("SELECT * FROM trabalhos WHERE id=?", (tid,)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    d["opcoes"] = json.loads(d["opcoes"] or "{}")
+    d["relatorio"] = json.loads(d["relatorio"]) if d["relatorio"] else None
+    return d
+
+
+def atualizar_trabalho(tid, **campos):
+    if "relatorio" in campos and not isinstance(campos["relatorio"], (str, type(None))):
+        campos["relatorio"] = json.dumps(campos["relatorio"], ensure_ascii=False)
+    if campos.get("status") in ("pronto", "erro"):
+        campos["concluido_em"] = _agora().isoformat()
+    sets = ", ".join(f"{k}=?" for k in campos)
+    with _lock, _con() as c:
+        c.execute(f"UPDATE trabalhos SET {sets} WHERE id=?", (*campos.values(), tid))
+
+
+def pendentes():
+    """Trabalhos que estavam na fila (ou no meio) quando o servidor parou."""
+    with _lock, _con() as c:
+        c.execute("UPDATE trabalhos SET status='fila' WHERE status='processando'")
+        return [r[0] for r in c.execute("SELECT id FROM trabalhos WHERE status='fila' ORDER BY id")]
+
+
+def na_fila(telefone):
+    with _lock, _con() as c:
+        return c.execute("SELECT COUNT(*) FROM trabalhos WHERE telefone=? AND status IN ('fila','processando')",
+                         (telefone,)).fetchone()[0]
+
+
+def ultimo_pronto(telefone, horas):
+    lim = (_agora() - timedelta(hours=horas)).isoformat()
+    with _lock, _con() as c:
+        r = c.execute("SELECT id FROM trabalhos WHERE telefone=? AND status='pronto' AND tipo='editar' "
+                      "AND concluido_em >= ? AND pasta IS NOT NULL ORDER BY id DESC LIMIT 1",
+                      (telefone, lim)).fetchone()
+    return trabalho(r[0]) if r else None
+
+
+def pastas_antigas(horas):
+    lim = (_agora() - timedelta(hours=horas)).isoformat()
+    with _lock, _con() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, pasta FROM trabalhos WHERE pasta IS NOT NULL AND concluido_em < ?", (lim,))]
+
+
+def estatisticas():
+    mes = _agora().strftime("%Y-%m")
+    with _lock, _con() as c:
+        um = lambda q, *a: c.execute(q, a).fetchone()[0]  # noqa: E731
+        return {
+            "clientes": um("SELECT COUNT(*) FROM clientes"),
+            "ativos": um("SELECT COUNT(*) FROM clientes WHERE ativo_ate >= ?", _agora().isoformat()),
+            "receita_mes": um("SELECT COALESCE(SUM(valor),0) FROM pagamentos WHERE status='aprovado' "
+                              "AND substr(criado_em,1,7)=?", mes),
+            "videos_mes": um("SELECT COUNT(*) FROM trabalhos WHERE status='pronto' AND tipo='editar' "
+                             "AND substr(concluido_em,1,7)=?", mes),
+            "erros_7d": um("SELECT COUNT(*) FROM trabalhos WHERE status='erro' AND concluido_em >= ?",
+                           (_agora() - timedelta(days=7)).isoformat()),
+            "na_fila": um("SELECT COUNT(*) FROM trabalhos WHERE status IN ('fila','processando')"),
+        }
+
+
+def ultimos_trabalhos(n=30):
+    with _lock, _con() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT t.id, t.telefone, c.nome, t.tipo, t.status, t.erro, t.criado_em, t.concluido_em "
+            "FROM trabalhos t LEFT JOIN clientes c USING(telefone) ORDER BY t.id DESC LIMIT ?", (n,))]
+
+
+def ultimos_pagamentos(n=30):
+    with _lock, _con() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT p.*, c.nome FROM pagamentos p LEFT JOIN clientes c USING(telefone) "
+            "ORDER BY p.criado_em DESC LIMIT ?", (n,))]
+
+
+def backup(destino):
+    """Cópia consistente do banco (pode rodar com o servidor ligado)."""
+    with _lock, _con() as c:
+        alvo = sqlite3.connect(destino)
+        c.backup(alvo)
+        alvo.close()
+
+
+def ultima_mensagem(telefone):
+    """Hora da última mensagem que o cliente mandou (para a janela de 24h do WhatsApp)."""
+    with _lock, _con() as c:
+        r = c.execute("SELECT MAX(criado_em) FROM mensagens WHERE telefone=?", (telefone,)).fetchone()[0]
+    return datetime.fromisoformat(r) if r else None
+
+
+def marcar_lembrete(telefone, chave):
+    with _lock, _con() as c:
+        c.execute("UPDATE clientes SET ultimo_lembrete=? WHERE telefone=?", (chave, telefone))
+
+
+def vencidos_recentes(dias=2):
+    lim = (_agora() - timedelta(days=dias)).isoformat()
+    with _lock, _con() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM clientes WHERE ativo_ate BETWEEN ? AND ?", (lim, _agora().isoformat()))]
