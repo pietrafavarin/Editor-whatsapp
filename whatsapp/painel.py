@@ -8,7 +8,7 @@ from datetime import datetime
 from flask import Blueprint, Response, abort, redirect, render_template_string, request, send_file
 
 from . import config, db
-from .planos import PLANOS
+from .planos import EXTRAS, PLANOS
 
 painel = Blueprint("painel", __name__)
 
@@ -26,6 +26,15 @@ def _proteger():
         return Response("Senha necessária", 401, {"WWW-Authenticate": 'Basic realm="Painel"'})
     if request.method == "POST" and not hmac.compare_digest(request.form.get("t", ""), _token()):
         abort(403)
+
+
+def _reais(v):
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+@painel.app_template_filter("reais")
+def _filtro_reais(v):
+    return _reais(v)
 
 
 def _fmt_data(iso, com_hora=False):
@@ -71,7 +80,7 @@ PAGINA = """<!DOCTYPE html>
 <form method="post" action="painel/ativar" class="linha">
  <input type="hidden" name="t" value="{{ t }}">
  <input name="telefone" placeholder="Número com DDD, ex. 11999998888" required>
- <select name="plano">{% for k, p in planos.items() %}<option value="{{ k }}">{{ p.nome }} ({{ 'R$ %.2f'|format(p.preco) }})</option>{% endfor %}</select>
+ <select name="plano">{% for k, p in planos.items() %}<option value="{{ k }}">{{ p.nome }} ({{ p.preco|reais }})</option>{% endfor %}</select>
  <button class="p">Ativar 30 dias</button>
 </form>
 <small>Números sem o 55 recebem o código do Brasil automaticamente.</small>
@@ -100,8 +109,8 @@ PAGINA = """<!DOCTYPE html>
 <h2>Últimos pagamentos</h2>
 <div class="tabela"><table>
 <tr><th>Data</th><th>Cliente</th><th>Produto</th><th>Valor</th><th>Origem</th></tr>
-{% for p in pagamentos %}<tr><td>{{ p.data }}</td><td>{{ p.nome or p.telefone }}</td><td>{{ p.plano }}</td>
- <td>{{ 'R$ %.2f'|format(p.valor) }}</td><td>{{ 'manual' if p.id.startswith('manual') else 'Mercado Pago' }}</td></tr>
+{% for p in pagamentos %}<tr><td>{{ p.data }}</td><td>{{ p.nome or p.telefone }}</td><td>{{ p.produto }}</td>
+ <td>{{ p.valor|reais }}</td><td>{{ 'manual' if p.id.startswith('manual') else 'Mercado Pago' }}</td></tr>
 {% else %}<tr><td colspan="5">Nenhum pagamento ainda.</td></tr>{% endfor %}
 </table></div>
 
@@ -134,11 +143,13 @@ def inicio():
                          "plano_nome": PLANOS[c["plano"]]["nome"] if c["plano"] else "-"})
     trabalhos = [{**w, "criado": _fmt_data(w["criado_em"], True), "concluido": _fmt_data(w["concluido_em"], True)}
                  for w in db.ultimos_trabalhos(40)]
-    pagamentos = [{**p, "data": _fmt_data(p["criado_em"], True)} for p in db.ultimos_pagamentos(40)]
+    nomes = {**{k: v["nome"] for k, v in PLANOS.items()}, **{k: v["nome"] for k, v in EXTRAS.items()}}
+    pagamentos = [{**p, "data": _fmt_data(p["criado_em"], True), "produto": nomes.get(p["plano"], p["plano"])}
+                  for p in db.ultimos_pagamentos(40)]
     e = db.estatisticas()
     return render_template_string(PAGINA, nome=config.NOME_SERVICO, e=e, clientes=clientes, trabalhos=trabalhos,
                                   pagamentos=pagamentos, planos=PLANOS, t=_token(), hora=config.HORA_ROTINA,
-                                  receita=f"R$ {e['receita_mes']:.2f}".replace(".", ","),
+                                  receita=_reais(e["receita_mes"]),
                                   msg=request.args.get("msg"))
 
 
