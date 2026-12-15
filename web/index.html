@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor automático</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e4e2dc; --accent:#d9480f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 Inter, system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:960px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:16px; }
+  .drop { border:2px dashed var(--line); border-radius:12px; padding:32px; text-align:center; cursor:pointer; }
+  .drop.over { border-color:var(--accent); background:#fff4ee; }
+  .drop strong { display:block; font-size:18px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px 20px; }
+  label { display:block; font-weight:600; font-size:14px; margin-bottom:4px; }
+  .hint { font-weight:400; color:var(--muted); font-size:13px; }
+  input[type=text], select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  .chk { display:flex; gap:8px; align-items:center; font-weight:500; margin:6px 0; }
+  button { background:var(--ink); color:#fff; border:0; border-radius:10px; padding:12px 22px; font:600 16px Inter, sans-serif; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .bar { height:10px; background:var(--line); border-radius:6px; overflow:hidden; margin:10px 0; }
+  .bar div { height:100%; width:0; background:var(--accent); transition:width .4s; }
+  .stats { display:flex; gap:24px; flex-wrap:wrap; margin-bottom:12px; }
+  .stats b { display:block; font-size:22px; }
+  .stats span { color:var(--muted); font-size:13px; }
+  .videos { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; align-items:start; }
+  .videos video { width:100%; border-radius:10px; background:#000; }
+  .videos a { color:var(--accent); font-weight:600; font-size:14px; }
+  .erro { color:#b00020; white-space:pre-wrap; font-size:13px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Editor automático</h1>
+  <p class="sub">Envie um vídeo bruto e receba versões prontas para Reels, TikTok, Shorts, feed e YouTube: sem silêncios, sem "é, tipo, né" e com legenda animada.</p>
+
+  <form id="form" class="card">
+    <div id="drop" class="drop">
+      <strong id="dropTxt">Arraste o vídeo aqui ou clique para escolher</strong>
+      <span class="hint">MP4, MOV ou WEBM, gravado na vertical ou na horizontal</span>
+      <input id="video" name="video" type="file" accept="video/*" hidden>
+    </div>
+
+    <h3>Formatos</h3>
+    <div id="formatos" class="grid"></div>
+
+    <h3>Edição</h3>
+    <div class="grid">
+      <div>
+        <label>Texto de gancho <span class="hint">(aparece nos 3 primeiros segundos)</span></label>
+        <input type="text" name="titulo" placeholder="Ex.: Pare de perder horas editando">
+      </div>
+      <div>
+        <label>Cortar pausas maiores que</label>
+        <select name="pausa_max">
+          <option value="0.25">0,25 s (ritmo bem acelerado)</option>
+          <option value="0.35" selected>0,35 s (padrão Reels)</option>
+          <option value="0.6">0,6 s (mais natural)</option>
+          <option value="1.0">1 s (só pausas longas)</option>
+        </select>
+      </div>
+      <div>
+        <label>Cor do destaque da legenda</label>
+        <select name="cor">
+          <option value="amarelo">Amarelo</option><option value="verde">Verde</option>
+          <option value="rosa">Rosa</option><option value="branco">Sem destaque</option>
+        </select>
+      </div>
+      <div>
+        <label>Enquadramento ao mudar de formato</label>
+        <select name="modo">
+          <option value="auto">Automático</option>
+          <option value="cortar">Sempre cortar as bordas</option>
+          <option value="desfoque">Vídeo inteiro com fundo desfocado</option>
+        </select>
+      </div>
+      <div>
+        <label>Posição da pessoa no vídeo <span class="hint">(para o corte vertical)</span></label>
+        <select name="foco_x">
+          <option value="0.2">Mais à esquerda</option>
+          <option value="0.5" selected>Centro</option>
+          <option value="0.8">Mais à direita</option>
+        </select>
+      </div>
+      <div>
+        <label>Precisão da transcrição</label>
+        <select name="modelo">
+          <option value="base">Rápida</option>
+          <option value="small" selected>Equilibrada</option>
+          <option value="medium">Alta (mais lenta)</option>
+        </select>
+      </div>
+      <div>
+        <label>Música de fundo <span class="hint">(opcional; abaixa sozinha quando você fala)</span></label>
+        <input type="file" name="musica" accept="audio/*">
+      </div>
+    </div>
+    <div style="margin-top:10px">
+      <label class="chk"><input type="checkbox" name="cortar_vicios" checked> Cortar vícios ("hã", "é,", "tipo,", "né,")</label>
+      <label class="chk"><input type="checkbox" name="zoom" checked> Zoom alternado a cada corte (deixa o corte imperceptível)</label>
+      <label class="chk"><input type="checkbox" name="maiusculas" checked> Legenda em letras maiúsculas</label>
+    </div>
+    <p><button id="btn" type="submit" disabled>Gerar vídeos</button></p>
+  </form>
+
+  <section id="prog" class="card hidden">
+    <strong id="etapa">Enviando…</strong>
+    <div class="bar"><div id="barra"></div></div>
+    <div id="erro" class="erro"></div>
+  </section>
+
+  <section id="res" class="card hidden">
+    <div class="stats" id="stats"></div>
+    <div class="videos" id="videos"></div>
+    <p id="extras"></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const drop = $("drop"), input = $("video");
+
+fetch("/api/formatos").then(r => r.json()).then(fs => {
+  $("formatos").innerHTML = Object.entries(fs).map(([k, n]) =>
+    `<label class="chk"><input type="checkbox" name="formatos" value="${k}" checked> ${n}</label>`).join("");
+});
+
+function escolher(file) {
+  if (!file) return;
+  const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files;
+  $("dropTxt").textContent = file.name + " (" + (file.size / 1e6).toFixed(1) + " MB)";
+  $("btn").disabled = false;
+}
+drop.onclick = () => input.click();
+input.onchange = () => escolher(input.files[0]);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); escolher(e.dataTransfer.files[0]); };
+
+const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)}min ${Math.round(s % 60)}s` : `${s.toFixed(1)} s`;
+
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  $("btn").disabled = true; $("res").classList.add("hidden"); $("prog").classList.remove("hidden");
+  $("erro").textContent = ""; $("barra").style.width = "0";
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/processar");
+  xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) $("etapa").textContent = `Enviando… ${Math.round(100 * ev.loaded / ev.total)}%`; };
+  xhr.onload = () => {
+    const r = JSON.parse(xhr.responseText);
+    if (xhr.status !== 200) { $("erro").textContent = r.erro; $("btn").disabled = false; return; }
+    acompanhar(r.id);
+  };
+  xhr.send(new FormData($("form")));
+};
+
+function acompanhar(id) {
+  fetch("/api/status/" + id).then(r => r.json()).then(j => {
+    $("etapa").textContent = j.etapa || ""; $("barra").style.width = (j.pct || 0) + "%";
+    if (j.status === "processando") return setTimeout(() => acompanhar(id), 1500);
+    $("btn").disabled = false;
+    if (j.status === "erro") { $("erro").textContent = j.erro; return; }
+    mostrar(id, j.relatorio);
+  });
+}
+
+function mostrar(id, r) {
+  $("prog").classList.add("hidden"); $("res").classList.remove("hidden");
+  const base = `/arquivos/${id}/`;
+  $("stats").innerHTML = `
+    <div><b>${fmt(r.duracao_original)} → ${fmt(r.duracao_final)}</b><span>duração</span></div>
+    <div><b>${fmt(r.tempo_cortado)}</b><span>de silêncio e vícios cortados</span></div>
+    <div><b>${r.cortes}</b><span>cortes</span></div>
+    <div><b>${fmt(r.tempo_processamento)}</b><span>para processar</span></div>`;
+  $("videos").innerHTML = r.videos.map(v => `
+    <div><video controls preload="metadata" poster="${base}${v.miniatura}" src="${base}${v.arquivo}"></video>
+    <div>${v.nome}</div><a href="${base}${v.arquivo}?baixar=1">Baixar</a></div>`).join("");
+  $("extras").innerHTML = `<a href="${base}legenda.srt?baixar=1">Legenda .srt</a> · <a href="${base}transcricao.txt?baixar=1">Transcrição</a>`
+    + (r.vicios_removidos.length ? `<br><span class="hint">Vícios removidos: ${r.vicios_removidos.join(" ")}</span>` : "");
+}
+</script>
+</body>
+</html>
