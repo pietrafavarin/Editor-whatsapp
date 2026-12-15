@@ -9,7 +9,7 @@ from .transcribe import transcrever
 
 def processar(entrada: str, pasta_saida: str, formatos=("reels", "feed", "quadrado", "youtube"),
               modelo="small", pausa_max=0.35, cortar_vicios=True, zoom=1.12, destaque="amarelo",
-              maiusculas=True, titulo=None, foco_x=0.5, modo="auto", musica=None,
+              maiusculas=True, titulo=None, legenda=True, foco_x=0.5, modo="auto", musica=None,
               progresso=lambda etapa, pct: None):
     os.makedirs(pasta_saida, exist_ok=True)
     t0 = time.time()
@@ -42,7 +42,8 @@ def processar(entrada: str, pasta_saida: str, formatos=("reels", "feed", "quadra
         ass = os.path.join(pasta_saida, f"_{fmt}.ass")
         with open(ass, "w", encoding="utf-8") as f:
             f.write(legendas.gerar_ass(novas, cfg["w"], cfg["h"], destaque=destaque,
-                                       maiusculas=maiusculas, titulo=titulo))
+                                       maiusculas=maiusculas, titulo=titulo,
+                                       com_legenda=legenda))
         saida = os.path.join(pasta_saida, f"{fmt}.mp4")
         render.render_formato(mestre, saida, cfg["w"], cfg["h"], ass_arquivo=ass, foco_x=foco_x,
                               modo=modo, musica=musica)

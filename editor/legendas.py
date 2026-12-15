@@ -46,7 +46,8 @@ def agrupar(palavras, max_palavras: int = 3, max_chars: int = 18, pausa_quebra: 
 
 
 def gerar_ass(palavras, largura: int, altura: int, destaque: str = "amarelo",
-              maiusculas: bool = True, titulo: str | None = None, duracao_titulo: float = 3.0) -> str:
+              maiusculas: bool = True, titulo: str | None = None, duracao_titulo: float = 3.0,
+              com_legenda: bool = True) -> str:
     vertical = altura > largura
     base = min(largura, altura)
     fonte = int(base * (0.085 if vertical else 0.062))
@@ -75,7 +76,7 @@ def gerar_ass(palavras, largura: int, altura: int, destaque: str = "amarelo",
         linhas.append(f"Dialogue: 1,{_ts_ass(0)},{_ts_ass(duracao_titulo)},Titulo,,0,0,0,,"
                       f"{{\\fad(150,250)}}{t}")
 
-    grupos = agrupar(palavras, max_palavras, max_chars)
+    grupos = agrupar(palavras, max_palavras, max_chars) if com_legenda else []
     for gi, grupo in enumerate(grupos):
         # segura o último bloco na tela até o próximo (evita "piscar" sem legenda)
         prox = grupos[gi + 1][0][0] if gi + 1 < len(grupos) else grupo[-1][1] + 0.4

@@ -72,7 +72,7 @@ def render_mestre(entrada, trechos, saida, w, h, zoom: float = 1.12, tem_audio=T
     os.remove(script)
 
 
-def render_formato(mestre, saida, W, H, ass_arquivo=None, foco_x: float = 0.5,
+def render_formato(mestre, saida, W, H, ass_arquivo=None, foco_x: float = 0.5, foco_y: float = 0.35,
                    modo: str = "auto", musica=None, volume_musica: float = 0.12):
     """Reenquadra para W x H e queima a legenda.
 
@@ -84,7 +84,7 @@ def render_formato(mestre, saida, W, H, ass_arquivo=None, foco_x: float = 0.5,
     if modo == "auto":
         modo = "cortar" if ar_dst <= ar_src * 1.02 else "desfoque"
 
-    cobrir = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:x=(iw-{W})*{foco_x}:y=(ih-{H})/2"
+    cobrir = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:x=(iw-{W})*{foco_x}:y=(ih-{H})*{foco_y}"
     if modo == "cortar":
         vf = f"[0:v]{cobrir},setsar=1"
     else:

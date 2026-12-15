@@ -66,6 +66,7 @@ def criar():
         zoom=1.12 if f.get("zoom") == "on" else 1.0,
         destaque=f.get("cor", "amarelo"),
         maiusculas=f.get("maiusculas") == "on",
+        legenda=f.get("legenda") == "on",
         foco_x=float(f.get("foco_x", 0.5)),
         modo=f.get("modo", "auto"),
         modelo=f.get("modelo", "small"),
