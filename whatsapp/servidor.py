@@ -4,6 +4,7 @@ Endereços:
   GET/POST /webhook/whatsapp     – cadastrar na Meta (WhatsApp > Configuração > Webhook)
   POST     /webhook/mercadopago  – avisos de pagamento
   GET      /painel               – painel de administração (usuário admin + PAINEL_SENHA)
+  GET      /privacidade          – política de privacidade (link pedido pela Meta)
   GET      /saude                – para o serviço de hospedagem saber que está no ar
   GET      /simular-pagamento    – só no modo de simulação
 """
@@ -18,9 +19,11 @@ from flask import Flask, abort, request
 
 from . import bot, config, db, pagamentos
 from .painel import painel
+from .privacidade import privacidade
 
 app = Flask(__name__)
 app.register_blueprint(painel)
+app.register_blueprint(privacidade)
 
 
 @app.get("/saude")

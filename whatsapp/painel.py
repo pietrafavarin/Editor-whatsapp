@@ -93,7 +93,9 @@ PAGINA = """<!DOCTYPE html>
  <td class="{{ c.classe }}">{{ c.situacao }}</td><td>{{ c.plano_nome }}</td><td>{{ c.ate }}</td>
  <td>{{ c.uso }}</td><td>{{ c.total_videos }}</td>
  <td>{% if c.classe == 'ok' %}<form class="inline" method="post" action="painel/desativar" onsubmit="return confirm('Desativar {{ c.telefone }}?')">
-   <input type="hidden" name="t" value="{{ t }}"><input type="hidden" name="telefone" value="{{ c.telefone }}"><button>Desativar</button></form>{% endif %}</td>
+   <input type="hidden" name="t" value="{{ t }}"><input type="hidden" name="telefone" value="{{ c.telefone }}"><button>Desativar</button></form>{% endif %}
+   <form class="inline" method="post" action="painel/apagar" onsubmit="return confirm('Apagar TODOS os dados de {{ c.telefone }}? Não dá para desfazer.')">
+   <input type="hidden" name="t" value="{{ t }}"><input type="hidden" name="telefone" value="{{ c.telefone }}"><button>Apagar dados</button></form></td>
 </tr>{% else %}<tr><td colspan="8">Nenhum cliente ainda.</td></tr>{% endfor %}
 </table></div>
 
@@ -180,12 +182,21 @@ def desativar():
     return redirect("../painel?msg=Desativado.")
 
 
+@painel.post("/painel/apagar")
+def apagar():
+    from .bot import apagar_cliente
+    tel = _numero(request.form.get("telefone"))
+    feito = apagar_cliente(tel)
+    return redirect("../painel?msg=" + (f"Dados de {tel} apagados. Os registros de pagamento ficam pelo prazo legal."
+                                        if feito else "Número não encontrado."))
+
+
 @painel.post("/painel/rotina")
 def rotina():
     from .bot import rotina_diaria
     r = rotina_diaria()
     return redirect(f"../painel?msg=Feito: {r['lembretes']} lembrete(s), {r['limpos']} vídeo(s) antigos apagados, "
-                    f"backup salvo.")
+                    f"{r['inativos_apagados']} cadastro(s) inativo(s) apagado(s), backup salvo.")
 
 
 @painel.get("/painel/backup")

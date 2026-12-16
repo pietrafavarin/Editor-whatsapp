@@ -234,3 +234,41 @@ def test_nome_com_html_nao_quebra_painel(ambiente):
     auth = {"Authorization": "Basic " + __import__("base64").b64encode(b"admin:senha-teste").decode()}
     html = app.test_client().get("/painel", headers=auth).data.decode()
     assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+
+
+def test_exclusao_de_dados_lgpd(ambiente):
+    db.cliente(TEL, "Maria")
+    pagamentos.confirmar({"id": "p1", "status": "approved", "ref": f"{TEL}|basico|1", "valor": 49})
+    mandar_video(ambiente=ambiente)
+    pasta = db.ultimo_pronto(TEL, 24)["pasta"]
+    bot.receber(msg("text", body="quero apagar meus dados"))
+    assert any(r["para"] == TEL and "Recebi seu pedido" in r.get("texto", "") for r in respostas())
+    assert any(r["para"] == "5511900000001" and "/apagar" in r.get("texto", "") for r in respostas())
+    bot.receber({"from": "5511900000001", "id": "adm9", "type": "text", "text": {"body": f"/apagar {TEL}"}})
+    assert "apagados" in ultima_texto()
+    assert not os.path.exists(pasta)
+    assert all(c["telefone"] != TEL for c in db.listar())
+    assert any(p["id"] == "p1" for p in db.ultimos_pagamentos())  # pagamento fica pelo prazo legal
+
+
+def test_apaga_inativos_ha_6_meses(ambiente):
+    velho, recente, pagante = "5511911110000", "5511922220000", "5511933330000"
+    for t in (velho, recente, pagante):
+        db.cliente(t)
+    antigo = (datetime.now() - timedelta(days=200)).isoformat()
+    with db._con() as c:
+        c.execute("UPDATE clientes SET criado_em=? WHERE telefone IN (?,?)", (antigo, velho, pagante))
+    db.ativar(pagante, "basico", "x", 49)
+    assert bot.apagar_inativos() == 1
+    restantes = {c["telefone"] for c in db.listar()}
+    assert velho not in restantes and {recente, pagante} <= restantes
+
+
+def test_pagina_de_privacidade(ambiente):
+    from whatsapp.servidor import app
+    r = app.test_client().get("/privacidade")
+    html = r.data.decode()
+    assert r.status_code == 200 and "Política de Privacidade" in html and "LGPD" in html
+    assert "24 horas" in html
+    bot.receber(msg("text", body="privacidade"))
+    assert "/privacidade" in ultima_texto()

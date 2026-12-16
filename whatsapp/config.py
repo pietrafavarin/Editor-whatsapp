@@ -28,3 +28,10 @@ PAINEL_SENHA = os.environ.get("PAINEL_SENHA", "")
 
 # Hora (0-23) em que rodam lembretes, limpeza e backup
 HORA_ROTINA = int(os.environ.get("HORA_ROTINA", "10"))
+
+# Dados do responsável, usados na política de privacidade (/privacidade)
+RESPONSAVEL = os.environ.get("RESPONSAVEL", "[NOME COMPLETO OU RAZÃO SOCIAL]")
+DOCUMENTO = os.environ.get("DOCUMENTO", "[CPF OU CNPJ]")
+EMAIL_CONTATO = os.environ.get("EMAIL_CONTATO", "[E-MAIL DE CONTATO]")
+HOSPEDAGEM = os.environ.get("HOSPEDAGEM", "[NOME DO SERVIÇO DE HOSPEDAGEM]")
+POLITICA_ATUALIZADA_EM = os.environ.get("POLITICA_ATUALIZADA_EM", "16 de dezembro de 2026")

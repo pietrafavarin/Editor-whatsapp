@@ -305,3 +305,24 @@ def vencidos_recentes(dias=2):
     with _lock, _con() as c:
         return [dict(r) for r in c.execute(
             "SELECT * FROM clientes WHERE ativo_ate BETWEEN ? AND ?", (lim, _agora().isoformat()))]
+
+
+def apagar_cliente(telefone):
+    """Exclusão a pedido (LGPD). Registros de pagamento ficam pelo prazo legal."""
+    with _lock, _con() as c:
+        pastas = [r[0] for r in c.execute("SELECT pasta FROM trabalhos WHERE telefone=? AND pasta IS NOT NULL",
+                                          (telefone,))]
+        existia = c.execute("DELETE FROM clientes WHERE telefone=?", (telefone,)).rowcount > 0
+        c.execute("DELETE FROM trabalhos WHERE telefone=?", (telefone,))
+        c.execute("DELETE FROM mensagens WHERE telefone=?", (telefone,))
+    return existia, pastas
+
+
+def inativos(dias=180):
+    """Clientes sem assinatura ativa e sem mensagens há mais de `dias` dias."""
+    lim = (_agora() - timedelta(days=dias)).isoformat()
+    with _lock, _con() as c:
+        return [r[0] for r in c.execute(
+            "SELECT telefone FROM clientes c WHERE (ativo_ate IS NULL OR ativo_ate < ?) "
+            "AND COALESCE((SELECT MAX(criado_em) FROM mensagens m WHERE m.telefone=c.telefone), c.criado_em) < ?",
+            (_agora().isoformat(), lim))]

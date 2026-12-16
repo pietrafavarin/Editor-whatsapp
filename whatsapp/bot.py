@@ -50,7 +50,8 @@ def texto_ajuda(nome=None):
             "• *refazer*: refaz o último vídeo com suas preferências novas (grátis)\n\n"
             "*Preferências:* *cor* amarelo/verde/rosa/branco · *letras* maiúsculas/normais · "
             "*posição* esquerda/centro/direita\n\n"
-            "*plano* mostra sua assinatura · *assinar* manda o link de pagamento")
+            "*plano* mostra sua assinatura · *assinar* manda o link de pagamento · "
+            "*privacidade* mostra como cuidamos dos seus dados")
 
 
 def texto_situacao(telefone):
@@ -109,7 +110,7 @@ def _admin(corpo):
     if resto and resto[-1].lower() in PLANOS:
         plano = resto.pop().lower()
     num = numero(" ".join(resto))
-    if cmd in ("/ativar", "/desativar") and len(num) < 12:
+    if cmd in ("/ativar", "/desativar", "/apagar") and len(num) < 12:
         return "Número inválido. Ex.: /ativar 11 99999-8888 pro"
     if cmd == "/ativar":
         db.cliente(num)
@@ -119,6 +120,11 @@ def _admin(corpo):
     if cmd == "/desativar":
         db.desativar(num)
         return f"Desativado: {num}."
+    if cmd == "/apagar":
+        if len(num) < 12:
+            return "Número inválido. Ex.: /apagar 11 99999-8888"
+        return (f"Dados de {num} apagados (os registros de pagamento ficam pelo prazo legal)."
+                if apagar_cliente(num) else f"Não achei o número {num}.")
     if cmd == "/clientes":
         linhas = [f"{c['telefone']} {c['nome'] or ''} – {c['plano'] or 'teste'} até "
                   f"{_data(c['ativo_ate']) if c['ativo_ate'] else '-'}" for c in db.listar()[:40]]
@@ -127,7 +133,8 @@ def _admin(corpo):
         e = db.estatisticas()
         return (f"Clientes: {e['clientes']} ({e['ativos']} ativos)\nReceita no mês: {_reais(e['receita_mes'])}\n"
                 f"Vídeos no mês: {e['videos_mes']}\nNa fila agora: {e['na_fila']}\nErros em 7 dias: {e['erros_7d']}")
-    return "Comandos: /ativar NUMERO [basico|pro] · /desativar NUMERO · /clientes · /resumo"
+    return ("Comandos: /ativar NUMERO [basico|pro] · /desativar NUMERO · /apagar NUMERO (exclusão LGPD) · "
+            "/clientes · /resumo")
 
 
 def avisar_ativacao(telefone, codigo):
@@ -244,6 +251,14 @@ def receber(msg, nome=None):
     baixo = corpo.lower()
     if corpo.startswith("/") and tel in config.ADMINS:
         wa.texto(tel, _admin(corpo))
+    elif re.search(r"\b(apagar|excluir|deletar|remover)\b.*\b(meus dados|meu cadastro|minha conta)\b", baixo):
+        wa.texto(tel, "Recebi seu pedido para apagar seus dados. Vamos fazer a exclusão em até 15 dias e te "
+                      "confirmar por aqui. Os registros de pagamento ficam guardados só pelo prazo que a lei exige.")
+        avisar_admins(f"Pedido de exclusão de dados (LGPD) de {tel}. Para apagar: /apagar {tel}")
+    elif "privacidade" in baixo or baixo in ("meus dados", "dados"):
+        wa.texto(tel, f"Nossa política de privacidade: {config.URL_PUBLICA}/privacidade\n"
+                      "Para pedir uma cópia ou a exclusão dos seus dados, mande *apagar meus dados* ou escreva para "
+                      f"{config.EMAIL_CONTATO}.")
     elif baixo.startswith("assinar"):
         plano = next((k for k in PLANOS if k in baixo), PLANO_PADRAO)
         wa.texto(tel, texto_assinar(tel, plano))
@@ -459,5 +474,20 @@ def fazer_backup(manter=14):
     return destino
 
 
+DIAS_INATIVIDADE = 180  # prazo da política de privacidade
+
+
+def apagar_cliente(telefone):
+    existia, pastas = db.apagar_cliente(telefone)
+    for p in pastas:
+        shutil.rmtree(p, ignore_errors=True)
+    return existia
+
+
+def apagar_inativos():
+    return sum(apagar_cliente(t) for t in db.inativos(DIAS_INATIVIDADE))
+
+
 def rotina_diaria():
-    return {"lembretes": enviar_lembretes(), "limpos": limpar_antigos(), "backup": fazer_backup()}
+    return {"lembretes": enviar_lembretes(), "limpos": limpar_antigos(), "inativos_apagados": apagar_inativos(),
+            "backup": fazer_backup()}

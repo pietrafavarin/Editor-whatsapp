@@ -48,10 +48,19 @@ Abra `https://SEU-ENDERECO/painel` (usuário `admin`, senha em `PAINEL_SENHA`). 
 Também dá para administrar pelo WhatsApp, se o seu número estiver em `ADMINS`:
 `/ativar 11 99999-8888 pro`, `/desativar 11 99999-8888`, `/clientes`, `/resumo`.
 
+## Política de privacidade e LGPD
+
+- A política fica em `https://SEU-ENDERECO/privacidade`. Use esse link no cadastro do app na Meta.
+- Preencha `RESPONSAVEL`, `DOCUMENTO`, `EMAIL_CONTATO` e `HOSPEDAGEM`. Sem isso, a página mostra campos entre colchetes.
+- Se o cliente mandar "apagar meus dados", o robô confirma o pedido e te avisa. Para apagar: `/apagar NUMERO`
+  no WhatsApp ou o botão "Apagar dados" no painel. Os registros de pagamento ficam pelo prazo legal.
+- Cadastros sem assinatura e sem mensagens há 6 meses são apagados automaticamente na rotina diária.
+- O texto foi escrito para refletir o que o sistema faz, mas não substitui a revisão de um advogado.
+
 ## Rotina diária automática (todo dia às `HORA_ROTINA`, padrão 10h)
 
 1. **Lembretes:** avisa quem vence em até 3 dias e quem venceu nos últimos 2 dias, uma vez para cada situação.
-2. **Limpeza:** apaga os vídeos com mais de 24 horas.
+2. **Limpeza:** apaga os vídeos com mais de 24 horas e os cadastros inativos há 6 meses.
 3. **Backup:** salva uma cópia do banco em `/dados/backups` e mantém as últimas 14.
 
 ### Modelo de mensagem para a Meta aprovar (obrigatório para os lembretes)
@@ -106,6 +115,10 @@ python -m whatsapp.simular video1.mp4 video2.mp4  # conversa completa com ediç�
 | `PAINEL_SENHA` | Senha do painel |
 | `HORA_ROTINA` | Hora da rotina diária (padrão 10) |
 | `TZ` | `America/Sao_Paulo` |
+| `RESPONSAVEL` | Seu nome completo ou razão social (aparece na política de privacidade) |
+| `DOCUMENTO` | CPF ou CNPJ |
+| `EMAIL_CONTATO` | E-mail para assuntos de privacidade |
+| `HOSPEDAGEM` | Nome da hospedagem usada, ex.: Railway |
 
 ### 3. Ligar o webhook na Meta
 
