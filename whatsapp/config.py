@@ -23,6 +23,9 @@ ADMINS = {n.strip() for n in os.environ.get("ADMINS", "").split(",") if n.strip(
 
 NOME_SERVICO = os.environ.get("NOME_SERVICO", "Pronto")
 
+# Número do WhatsApp do robô, só dígitos com país e DDD (ex.: 5511999998888). Usado no botão do site.
+WHATSAPP_NUMERO = "".join(c for c in os.environ.get("WHATSAPP_NUMERO", "") if c.isdigit())
+
 # Painel web (/painel): usuário "admin" e esta senha. Sem senha, o painel fica desligado.
 PAINEL_SENHA = os.environ.get("PAINEL_SENHA", "")
 

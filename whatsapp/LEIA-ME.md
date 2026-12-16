@@ -164,6 +164,13 @@ Em WhatsApp > Configuração > Webhook: URL `https://SEU-ENDERECO/webhook/whatsa
   montagem da imagem Docker.
   Esta sessão não tem acesso a esses serviços. Todo o resto foi testado com simulação e com vídeos reais.
 
+## Site (página inicial)
+
+- O robô também é o site: o endereço principal (`/`) mostra a página do Pronto, com como funciona, preços e o botão para o WhatsApp.
+- Preencha `WHATSAPP_NUMERO` no `.env` (só números, com 55 e DDD). Sem ele o botão fica apagado.
+- Aponte seu domínio (por exemplo pronto.video) para o servidor. Use esse endereço como site na conta da Meta e no Mercado Pago.
+- Preços e limites vêm de `planos.py`: mudou lá, muda no site, nos termos e no robô.
+
 ## Marca (Pronto)
 
 - **Logo, símbolo e foto de perfil do WhatsApp:** pasta `marca/`. Use `marca/pronto-foto-perfil.png` como foto do número no WhatsApp Business.

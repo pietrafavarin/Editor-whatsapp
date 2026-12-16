@@ -25,6 +25,7 @@ from .marca import CABECA, TOPO, marca
 from .painel import painel
 from .planos import preco
 from .privacidade import privacidade
+from .site import site
 from .termos import termos
 
 app = Flask(__name__)
@@ -32,6 +33,7 @@ app.register_blueprint(marca)
 app.register_blueprint(painel)
 app.register_blueprint(privacidade)
 app.register_blueprint(termos)
+app.register_blueprint(site)
 
 
 @app.get("/saude")
