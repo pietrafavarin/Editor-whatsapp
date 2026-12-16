@@ -3,7 +3,7 @@ from flask import Blueprint, render_template_string
 
 from . import config
 from .bot import DURACAO_MAX
-from .planos import EXTRAS, HORAS_PARA_CORRIGIR, PLANOS, TESTE_GRATIS_VIDEOS
+from .planos import DIAS_COTA, EXTRAS, HORAS_PARA_CORRIGIR, PLANOS, TESTE_GRATIS_VIDEOS, economia_anual
 
 termos = Blueprint("termos", __name__)
 
@@ -33,15 +33,17 @@ PAGINA = """<!DOCTYPE html>
 <div class="resumo"><strong>Resumo</strong>
 <ul>
  <li>Você manda um vídeo pelo WhatsApp e recebe de volta a versão editada automaticamente.</li>
- <li>Os {{ gratis }} primeiros vídeos são grátis. Depois, cada pagamento libera os vídeos do plano por 30 dias.</li>
- <li><strong>Não há renovação automática nem fidelidade.</strong> Se não pagar de novo, o plano simplesmente acaba.</li>
- <li>Arrependeu-se? Em até 7 dias da compra, devolvemos o valor integral.</li>
+ <li>Os {{ gratis }} primeiros vídeos são grátis. Depois, você escolhe um plano mensal ou anual.</li>
+ <li><strong>No cartão, a assinatura tem renovação automática</strong> no fim de cada mês ou ano. Você cancela quando quiser,
+     mandando <em>cancelar</em> no WhatsApp, e continua usando até o fim do período já pago. Não há multa nem fidelidade.</li>
+ <li>No Pix, o pagamento é único e não renova.</li>
+ <li>Arrependeu-se? Em até 7 dias da compra ou da renovação, devolvemos o valor integral.</li>
  <li>Os vídeos continuam sendo seus. Você é responsável pelo que manda.</li>
 </ul></div>
 
 <h2>1. Quem oferece o serviço</h2>
 <p>O {{ c.NOME_SERVICO }} é oferecido por {{ c.RESPONSAVEL }}, inscrito(a) sob o nº {{ c.DOCUMENTO }}.
-Contato: <strong>{{ c.EMAIL_CONTATO }}</strong> ou pelo próprio WhatsApp do serviço. Ao mandar um vídeo ou pagar um plano,
+Contato: <strong>{{ c.EMAIL_CONTATO }}</strong> ou pelo próprio WhatsApp do serviço. Ao mandar um vídeo ou assinar um plano,
 você concorda com estes termos e com a <a href="privacidade">Política de Privacidade</a>.</p>
 
 <h2>2. O que o serviço faz</h2>
@@ -55,27 +57,41 @@ alguns minutos. Esse prazo pode aumentar quando há muitos pedidos.</p>
 <div class="tabela"><table>
 <tr><th>Produto</th><th>Preço</th><th>O que inclui</th></tr>
 <tr><td>Teste grátis</td><td>R$ 0</td><td>{{ gratis }} vídeos, uma vez por número de WhatsApp</td></tr>
-{% for p in planos %}<tr><td>Plano {{ p.nome }}</td><td>{{ p.preco }}</td><td>Até {{ p.videos }} vídeos em 30 dias</td></tr>{% endfor %}
+{% for p in planos %}<tr><td>Plano {{ p.nome }} mensal</td><td>{{ p.mensal }} por mês</td><td>Até {{ p.videos }} vídeos a cada {{ cota }} dias</td></tr>
+<tr><td>Plano {{ p.nome }} anual</td><td>{{ p.anual }} por ano</td><td>Até {{ p.videos }} vídeos a cada {{ cota }} dias, durante 12 meses (economia de {{ p.economia }} em relação ao mensal)</td></tr>{% endfor %}
 {% for e in extras %}<tr><td>Pacote {{ e.nome }}</td><td>{{ e.preco }}</td><td>{{ e.videos }} vídeos a mais, para quem já tem plano ativo</td></tr>{% endfor %}
 </table></div>
 <ul>
- <li>O plano começa quando o pagamento é confirmado e vale por 30 dias. Cada pagamento libera de novo todos os vídeos do plano.
-     Se você renovar antes de vencer, os 30 dias novos são somados ao fim do período atual.</li>
- <li>Vídeos não usados dentro do período do plano não passam para o próximo.</li>
+ <li>O plano começa quando o pagamento é confirmado. O mensal vale por 30 dias e o anual por 365 dias. Se você pagar
+     antes de vencer, o período novo é somado ao fim do período atual.</li>
+ <li>A cota de vídeos vale por {{ cota }} dias e recomeça a cada pagamento. No plano anual ela recomeça a cada {{ cota }} dias.
+     Vídeos não usados dentro desse prazo não passam para o próximo.</li>
  <li>Os vídeos do pacote extra só podem ser usados enquanto houver um plano ativo e continuam valendo nas renovações seguintes.</li>
  <li>Correções de legenda e "refazer" não descontam vídeos. Vídeos que falharem na edição também não são descontados.</li>
- <li>O pagamento é feito por Pix ou cartão pelo Mercado Pago. <strong>Não há renovação nem cobrança automática</strong>:
-     avisamos pelo WhatsApp quando o plano estiver perto de vencer.</li>
- <li>Podemos mudar os preços. A mudança vale só para pagamentos feitos depois dela e é avisada com pelo menos 30 dias de
-     antecedência para quem tem plano ativo.</li>
+ <li>Os pagamentos são processados pelo Mercado Pago. Há duas formas:
+   <ul>
+    <li><strong>Assinatura no cartão de crédito:</strong> ao assinar, você autoriza a cobrança automática do mesmo valor no
+        mesmo cartão a cada mês (plano mensal) ou a cada ano (plano anual), até cancelar. Para isso pedimos o e-mail da sua
+        conta do Mercado Pago. Se uma cobrança não passar, o Mercado Pago tenta de novo por alguns dias; nesse tempo seu
+        acesso continua. Se não der certo, a assinatura é encerrada e avisamos pelo WhatsApp.</li>
+    <li><strong>Pix (pagamento único):</strong> libera 30 dias (mensal) ou 365 dias (anual) e não renova. Avisamos pelo
+        WhatsApp quando estiver perto de vencer.</li>
+   </ul></li>
+ <li>Podemos mudar os preços. Para quem já assina, avisamos pelo WhatsApp com pelo menos 30 dias de antecedência, e o
+     preço novo só vale a partir da renovação seguinte ao aviso. Se não concordar, basta cancelar antes dela.</li>
 </ul>
 
 <h2>4. Cancelamento e reembolso</h2>
 <ul>
- <li><strong>Direito de arrependimento:</strong> em até 7 dias da confirmação do pagamento, você pode desistir e receber o valor
+ <li><strong>Direito de arrependimento:</strong> em até 7 dias da confirmação do pagamento (o primeiro ou uma renovação), você pode desistir e receber o valor
      integral de volta, mesmo que já tenha usado o serviço (art. 49 do Código de Defesa do Consumidor). Basta pedir pelo
      WhatsApp do serviço ou por e-mail. O reembolso é feito pelo mesmo meio de pagamento, pelo Mercado Pago.</li>
- <li>Como não há renovação automática, para "cancelar" basta não pagar de novo.</li>
+ <li><strong>Cancelar a assinatura:</strong> mande <em>cancelar</em> no WhatsApp do serviço, a qualquer momento. As
+     cobranças futuras param na hora e você continua usando até o fim do período já pago. Também é possível cancelar
+     pela sua conta do Mercado Pago. Não há multa nem fidelidade.</li>
+ <li>Fora do prazo de 7 dias, não devolvemos valores proporcionais do período em curso (por exemplo, os meses restantes do
+     plano anual), salvo falha do serviço ou quando a lei exigir.</li>
+ <li>Nos pagamentos por Pix não há renovação: para não continuar, basta não pagar de novo.</li>
 </ul>
 
 <h2>5. Seus vídeos e seus direitos</h2>
@@ -121,7 +137,8 @@ ao foro do seu domicílio.</p>
 
 @termos.get("/termos")
 def pagina():
-    planos = [{"nome": p["nome"], "preco": _reais(p["preco"]), "videos": p["videos_mes"]} for p in PLANOS.values()]
+    planos = [{"nome": p["nome"], "mensal": _reais(p["precos"]["mensal"]), "anual": _reais(p["precos"]["anual"]),
+               "economia": _reais(economia_anual(k)), "videos": p["videos_mes"]} for k, p in PLANOS.items()]
     extras = [{"nome": e["nome"], "preco": _reais(e["preco"]), "videos": e["videos"]} for e in EXTRAS.values()]
     return render_template_string(PAGINA, c=config, planos=planos, extras=extras, gratis=TESTE_GRATIS_VIDEOS,
-                                  horas=HORAS_PARA_CORRIGIR, duracao=DURACAO_MAX // 60)
+                                  horas=HORAS_PARA_CORRIGIR, duracao=DURACAO_MAX // 60, cota=DIAS_COTA)

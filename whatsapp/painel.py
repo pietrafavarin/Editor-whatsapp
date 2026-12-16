@@ -3,12 +3,12 @@ import hashlib
 import hmac
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, abort, redirect, render_template_string, request, send_file
 
 from . import config, db
-from .planos import EXTRAS, PLANOS
+from .planos import CICLO_PADRAO, DIAS_TOLERANCIA, PLANOS, codigo, nome, preco, separar, todos_os_codigos
 
 painel = Blueprint("painel", __name__)
 
@@ -35,6 +35,10 @@ def _reais(v):
 @painel.app_template_filter("reais")
 def _filtro_reais(v):
     return _reais(v)
+
+
+RENOVACAO = {"authorized": "Cartão (automática)", "cancelled": "Cartão cancelado", "paused": "Cartão pausado",
+             "pending": "Pix (sem renovação)"}
 
 
 def _fmt_data(iso, com_hora=False):
@@ -69,6 +73,7 @@ PAGINA = """<!DOCTYPE html>
 {% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
 <div class="cards">
  <div class="card"><b>{{ e.ativos }}</b><span>assinantes ativos</span></div>
+ <div class="card"><b>{{ e.renovam }}</b><span>renovam sozinhos no cartão</span></div>
  <div class="card"><b>{{ e.clientes }}</b><span>contatos no total</span></div>
  <div class="card"><b>{{ receita }}</b><span>recebido este mês</span></div>
  <div class="card"><b>{{ e.videos_mes }}</b><span>vídeos editados no mês</span></div>
@@ -76,27 +81,27 @@ PAGINA = """<!DOCTYPE html>
  <div class="card"><b>{{ e.erros_7d }}</b><span>erros em 7 dias</span></div>
 </div>
 
-<h2>Ativar manualmente (Pix recebido direto)</h2>
+<h2>Ativar manualmente (Pix recebido direto, sem renovação)</h2>
 <form method="post" action="painel/ativar" class="linha">
  <input type="hidden" name="t" value="{{ t }}">
  <input name="telefone" placeholder="Número com DDD, ex. 11999998888" required>
- <select name="plano">{% for k, p in planos.items() %}<option value="{{ k }}">{{ p.nome }} ({{ p.preco|reais }})</option>{% endfor %}</select>
- <button class="p">Ativar 30 dias</button>
+ <select name="plano">{% for p in produtos %}<option value="{{ p.codigo }}">{{ p.nome }} ({{ p.preco|reais }})</option>{% endfor %}</select>
+ <button class="p">Ativar</button>
 </form>
-<small>Números sem o 55 recebem o código do Brasil automaticamente.</small>
+<small>Mensal = 30 dias, anual = 365 dias. Números sem o 55 recebem o código do Brasil automaticamente.</small>
 
 <h2>Clientes</h2>
 <div class="tabela"><table>
-<tr><th>Nome</th><th>WhatsApp</th><th>Situação</th><th>Plano</th><th>Ativo até</th><th>Vídeos usados</th><th>Total</th><th></th></tr>
+<tr><th>Nome</th><th>WhatsApp</th><th>Situação</th><th>Plano</th><th>Renovação</th><th>Ativo até</th><th>Vídeos usados</th><th>Total</th><th></th></tr>
 {% for c in clientes %}<tr>
  <td>{{ c.nome or '-' }}</td><td>{{ c.telefone }}</td>
- <td class="{{ c.classe }}">{{ c.situacao }}</td><td>{{ c.plano_nome }}</td><td>{{ c.ate }}</td>
+ <td class="{{ c.classe }}">{{ c.situacao }}</td><td>{{ c.plano_nome }}</td><td>{{ c.renovacao }}</td><td>{{ c.ate }}</td>
  <td>{{ c.uso }}</td><td>{{ c.total_videos }}</td>
- <td>{% if c.classe == 'ok' %}<form class="inline" method="post" action="painel/desativar" onsubmit="return confirm('Desativar {{ c.telefone }}?')">
+ <td>{% if c.classe == 'ok' %}<form class="inline" method="post" action="painel/desativar" onsubmit="return confirm('Desativar {{ c.telefone }} agora? A renovação no cartão também é cancelada.')">
    <input type="hidden" name="t" value="{{ t }}"><input type="hidden" name="telefone" value="{{ c.telefone }}"><button>Desativar</button></form>{% endif %}
    <form class="inline" method="post" action="painel/apagar" onsubmit="return confirm('Apagar TODOS os dados de {{ c.telefone }}? Não dá para desfazer.')">
    <input type="hidden" name="t" value="{{ t }}"><input type="hidden" name="telefone" value="{{ c.telefone }}"><button>Apagar dados</button></form></td>
-</tr>{% else %}<tr><td colspan="8">Nenhum cliente ainda.</td></tr>{% endfor %}
+</tr>{% else %}<tr><td colspan="9">Nenhum cliente ainda.</td></tr>{% endfor %}
 </table></div>
 
 <h2>Últimos vídeos</h2>
@@ -131,7 +136,9 @@ def inicio():
     agora = datetime.now()
     clientes = []
     for c in db.listar():
-        if c["ativo_ate"] and datetime.fromisoformat(c["ativo_ate"]) >= agora:
+        cartao = c["assinatura_id"] and c["assinatura_status"] == "authorized"
+        fim = datetime.fromisoformat(c["ativo_ate"]) if c["ativo_ate"] else None
+        if fim and fim + timedelta(days=DIAS_TOLERANCIA if cartao else 0) >= agora:
             situacao, classe = "Ativo", "ok"
         elif c["ativo_ate"]:
             situacao, classe = "Vencido", "venc"
@@ -141,15 +148,17 @@ def inicio():
         if c["plano"]:
             uso = f"{uso} de {PLANOS[c['plano']]['videos_mes']}" + (f" (+{c['extras']} extras)" if c["extras"] else "")
         clientes.append({**c, "situacao": situacao, "classe": classe, "uso": uso, "ate": _fmt_data(c["ativo_ate"]),
-                         "plano_nome": PLANOS[c["plano"]]["nome"] if c["plano"] else "-"})
+                         "plano_nome": nome(codigo(c["plano"], c["ciclo"] or CICLO_PADRAO)) if c["plano"] else "-",
+                         "renovacao": RENOVACAO.get(c["assinatura_status"] or "", "Pix (sem renovação)")
+                         if c["plano"] else "-"})
     trabalhos = [{**w, "criado": _fmt_data(w["criado_em"], True), "concluido": _fmt_data(w["concluido_em"], True)}
                  for w in db.ultimos_trabalhos(40)]
-    nomes = {**{k: v["nome"] for k, v in PLANOS.items()}, **{k: v["nome"] for k, v in EXTRAS.items()}}
-    pagamentos = [{**p, "data": _fmt_data(p["criado_em"], True), "produto": nomes.get(p["plano"], p["plano"])}
+    pagamentos = [{**p, "data": _fmt_data(p["criado_em"], True), "produto": nome(p["plano"])}
                   for p in db.ultimos_pagamentos(40)]
     e = db.estatisticas()
     return render_template_string(PAGINA, nome=config.NOME_SERVICO, e=e, clientes=clientes, trabalhos=trabalhos,
-                                  pagamentos=pagamentos, planos=PLANOS, t=_token(), hora=config.HORA_ROTINA,
+                                  pagamentos=pagamentos, t=_token(),
+                                  produtos=[{"codigo": k, "nome": nome(k), "preco": preco(k)} for k in todos_os_codigos()], hora=config.HORA_ROTINA,
                                   receita=_reais(e["receita_mes"]),
                                   msg=request.args.get("msg"))
 
@@ -163,10 +172,10 @@ def _numero(txt):
 def ativar():
     from .bot import avisar_ativacao
     tel, plano = _numero(request.form.get("telefone")), request.form.get("plano")
-    if len(tel) < 12 or plano not in PLANOS:
+    if len(tel) < 12 or not separar(plano):
         return redirect("../painel?msg=Número ou plano inválido.")
     db.cliente(tel)
-    db.ativar(tel, plano, f"manual-{uuid.uuid4().hex[:8]}", PLANOS[plano]["preco"])
+    db.ativar(tel, plano, f"manual-{uuid.uuid4().hex[:8]}", preco(plano))
     try:
         avisar_ativacao(tel, plano)
         aviso = "O cliente foi avisado pelo WhatsApp."
@@ -177,8 +186,9 @@ def ativar():
 
 @painel.post("/painel/desativar")
 def desativar():
-    db.desativar(_numero(request.form.get("telefone")))
-    return redirect("../painel?msg=Desativado.")
+    from .bot import desativar as desativar_cliente
+    aviso = desativar_cliente(_numero(request.form.get("telefone")))
+    return redirect("../painel?msg=Desativado." + aviso)
 
 
 @painel.post("/painel/apagar")

@@ -48,12 +48,19 @@ def main(videos):
     enviar(p, "(mesma mensagem reenviada pela Meta: deve ser ignorada)")
     enviar(mensagem("video", id=videos[0]), "(vídeo 3: grátis acabou)")
     enviar(mensagem("text", body="assinar"), "assinar")
-    # cliente paga: o link simulado faz o papel do Mercado Pago
+    enviar(mensagem("text", body="assinar basico anual"), "assinar basico anual")
+    enviar(mensagem("text", body="maria@exemplo.com"), "maria@exemplo.com")
+    # cliente põe o cartão: o link simulado faz o papel do Mercado Pago
     with open(log, encoding="utf-8") as f:
-        link = [json.loads(l)["texto"] for l in f if "simular-pagamento" in l][-1]
-    url = next(x for x in link.split() if "simular-pagamento" in x).replace(config.URL_PUBLICA, "")
-    print("\n>>> CLIENTE: (paga pelo link)")
+        link = [json.loads(l)["texto"] for l in f if "simular-assinatura" in l][-1]
+    url = next(x for x in link.split() if "simular-assinatura" in x).replace(config.URL_PUBLICA, "")
+    print("\n>>> CLIENTE: (assina pelo link, com cartão)")
     print("    página:", app.get(url).data.decode())
+    with open(log, encoding="utf-8") as f:
+        linhas = f.readlines()[lidas:]
+    lidas += len(linhas)
+    for l in linhas:
+        print("<<< ROBÔ:", json.loads(l).get("texto", "").replace("\n", "\n           "))
     enviar(mensagem("text", body="plano"), "plano")
     enviar(mensagem("video", id=videos[-1], caption="Meu primeiro microfone #todos"),
            "(vídeo do microfone com '#todos' e texto de gancho)")
@@ -61,6 +68,8 @@ def main(videos):
     enviar(mensagem("text", body="corrigir Goku por gloss"), "corrigir Goku por gloss")
     enviar(mensagem("text", body="cor verde"), "cor verde")
     enviar(mensagem("text", body="refazer"), "refazer")
+    enviar(mensagem("text", body="cancelar"), "cancelar")
+    enviar(mensagem("text", body="plano"), "plano")
 
 
 if __name__ == "__main__":

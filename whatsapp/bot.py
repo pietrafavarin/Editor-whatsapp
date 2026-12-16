@@ -13,8 +13,8 @@ from editor.pipeline import processar, refazer_legenda
 from editor.render import info_video
 
 from . import config, db, pagamentos
-from .planos import (EXTRAS, HORAS_PARA_CORRIGIR, MAX_NA_FILA_POR_CLIENTE, PLANO_PADRAO, PLANOS,
-                     TESTE_GRATIS_VIDEOS)
+from .planos import (CICLO_PADRAO, CICLOS, EXTRAS, HORAS_PARA_CORRIGIR, MAX_NA_FILA_POR_CLIENTE, PLANO_PADRAO,
+                     PLANOS, TESTE_GRATIS_VIDEOS, codigo, economia_anual, nome, separar)
 from .whatsapp_api import LIMITE_VIDEO_MB, cliente_whatsapp
 
 DURACAO_MAX = 180  # segundos por vídeo
@@ -29,7 +29,8 @@ TODOS_FORMATOS = ["reels", "feed", "quadrado", "youtube"]
 # ---------------------------------------------------------------- textos
 
 def _data(iso):
-    return datetime.fromisoformat(iso).strftime("%d/%m")
+    d = datetime.fromisoformat(iso)
+    return d.strftime("%d/%m" if d.year == datetime.now().year else "%d/%m/%Y")
 
 
 def _reais(v):
@@ -50,7 +51,7 @@ def texto_ajuda(nome=None):
             "• *refazer*: refaz o último vídeo com suas preferências novas (grátis)\n\n"
             "*Preferências:* *cor* amarelo/verde/rosa/branco · *letras* maiúsculas/normais · "
             "*posição* esquerda/centro/direita\n\n"
-            "*plano* mostra sua assinatura · *assinar* manda o link de pagamento · "
+            "*plano* mostra sua assinatura · *assinar* mostra os planos · *cancelar* cancela a renovação · "
             "*termos* e *privacidade* mostram as regras e como cuidamos dos seus dados")
 
 
@@ -58,29 +59,132 @@ def texto_situacao(telefone):
     s = db.situacao(telefone)
     if s["motivo"] == "ativo":
         p = PLANOS[s["plano"]]
-        return (f"✅ Plano {p['nome']} ativo até {_data(s['ativo_ate'])}.\n"
-                f"Restam {s['restantes']} vídeos no seu plano.")
+        if s["renova_automatico"]:
+            quando = f"Renova sozinho no cartão em {_data(s['ativo_ate'])} (mande *cancelar* para parar)."
+        else:
+            quando = f"Ativo até {_data(s['ativo_ate'])}, sem renovação automática."
+        cota = f" Seus vídeos renovam em {_data(s['cota_renova'])}." if s.get("cota_renova") else ""
+        return (f"✅ Plano {p['nome']} {s['ciclo']}. {quando}\n"
+                f"Restam {s['restantes']} vídeos no seu plano.{cota}")
     if s["motivo"] == "limite":
         e = EXTRAS["extra10"]
-        return (f"Você usou os {s['limite']} vídeos do seu plano. Para continuar antes de renovar:\n"
+        cota = f" Eles renovam em {_data(s['cota_renova'])}." if s.get("cota_renova") else ""
+        return (f"Você usou os {s['limite']} vídeos do seu plano.{cota} Para continuar antes disso:\n"
                 f"• *extra*: {e['nome']} por {_reais(e['preco'])}\n"
-                f"• *assinar pro*: plano Pro com {PLANOS['pro']['videos_mes']} vídeos por 30 dias")
+                f"• *assinar pro*: plano Pro com {PLANOS['pro']['videos_mes']} vídeos a cada 30 dias")
     if s["motivo"] == "teste":
         return f"Você tem {s['restantes']} vídeo(s) grátis para testar. É só mandar!"
     if s["motivo"] == "vencido":
-        return f"Sua assinatura venceu em {_data(s['ativo_ate'])}. Mande *assinar* para renovar."
+        return f"Sua assinatura venceu em {_data(s['ativo_ate'])}. Mande *assinar* para voltar."
     return "Seus vídeos grátis acabaram. Mande *assinar* para continuar."
 
 
-def texto_assinar(telefone, plano=PLANO_PADRAO):
+def texto_planos():
+    linhas = ["*Nossos planos* (vídeos renovam a cada 30 dias, também no anual):"]
+    for k, p in PLANOS.items():
+        pr = p["precos"]
+        linhas.append(f"• *{p['nome']}*, até {p['videos_mes']} vídeos: {_reais(pr['mensal'])}/mês "
+                      f"ou {_reais(pr['anual'])}/ano (economize {_reais(economia_anual(k))})")
+    linhas.append("\nResponda com o plano que quiser, por exemplo:")
+    linhas.append(" · ".join(f"*assinar {k} {c}*" for k in PLANOS for c in CICLOS))
+    linhas.append("\nNo cartão renova sozinho e você cancela quando quiser. No Pix é pagamento único.\n"
+                  f"Termos: {config.URL_PUBLICA}/termos")
+    return "\n".join(linhas)
+
+
+def _link_cartao(telefone, cod):
+    cl = db.cliente(telefone)
+    if not cl["email"]:
+        db.marcar_pendente(telefone, cod)
+        return "me mande seu *e-mail* (o mesmo da sua conta do Mercado Pago) que eu gero o link na hora."
+    try:
+        return pagamentos.criar_assinatura(telefone, cod, cl["email"])
+    except Exception as e:  # noqa: BLE001
+        print("Falha ao criar assinatura:", e)
+        db.marcar_pendente(telefone, cod)
+        return (f"não consegui gerar o link com o e-mail {cl['email']}. Confira e me mande o e-mail de novo, "
+                "por favor.")
+
+
+def texto_assinar(telefone, cod=None):
+    cod = cod or codigo()
+    plano, ciclo = separar(cod)
     p = PLANOS[plano]
-    link = pagamentos.link_pagamento(telefone, plano)
-    outros = " · ".join(f"*assinar {k}*: {v['nome']} {_reais(v['preco'])} ({v['videos_mes']} vídeos)"
-                        for k, v in PLANOS.items() if k != plano)
-    return (f"Plano *{p['nome']}*: {_reais(p['preco'])} por 30 dias, até {p['videos_mes']} vídeos.\n"
-            f"Pague por Pix ou cartão neste link:\n{link}\n\n"
-            f"Assim que o pagamento cair, eu te aviso aqui. Outros planos: {outros}\n\n"
-            f"Sem renovação automática. Ao pagar, você concorda com os termos: {config.URL_PUBLICA}/termos")
+    preco_ = p["precos"][ciclo]
+    if ciclo == "anual":
+        cabeca = (f"Plano *{p['nome']} anual*: {_reais(preco_)} por ano (economia de "
+                  f"{_reais(economia_anual(plano))}), até {p['videos_mes']} vídeos a cada 30 dias.")
+        pix = "vale 1 ano"
+    else:
+        cabeca = f"Plano *{p['nome']} mensal*: {_reais(preco_)} por mês, até {p['videos_mes']} vídeos a cada 30 dias."
+        pix = "vale 30 dias"
+    return (f"{cabeca}\n\n"
+            f"💳 *Cartão* (renova sozinho, cancela quando quiser): {_link_cartao(telefone, cod)}\n\n"
+            f"⚡ *Pix* (pagamento único, {pix}, sem renovação): {pagamentos.link_pagamento(telefone, cod)}\n\n"
+            f"Assim que o pagamento cair, eu te aviso aqui. Ver todos os planos: *assinar*\n"
+            f"Ao pagar, você concorda com os termos: {config.URL_PUBLICA}/termos")
+
+
+def _oferta(telefone):
+    """Link do mesmo plano que o cliente já tinha; para quem nunca assinou, a lista de planos."""
+    cl = db.cliente(telefone)
+    if cl["plano"]:
+        return texto_assinar(telefone, codigo(cl["plano"], cl["ciclo"] or CICLO_PADRAO))
+    return texto_planos()
+
+
+def ler_plano(baixo):
+    """'assinar pro anual' -> 'pro-anual'. None quando não diz plano nem ciclo (aí mostramos a lista)."""
+    palavras = re.findall(r"\w+", baixo.replace("á", "a"))
+    plano = next((k for k in PLANOS if k in palavras), None)
+    ciclo = ("anual" if {"anual", "ano", "anuais"} & set(palavras) else
+             "mensal" if {"mensal", "mes", "mês", "mensais"} & set(palavras) else None)
+    if not plano and not ciclo:
+        return None
+    return codigo(plano or PLANO_PADRAO, ciclo or CICLO_PADRAO)
+
+
+EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
+
+
+def _receber_email(tel, email):
+    db.salvar_email(tel, email)
+    cl = db.cliente(tel)
+    if not cl["pendente"]:
+        return f"Anotei seu e-mail: {email}. Mande *assinar* quando quiser assinar."
+    cod = cl["pendente"]
+    db.marcar_pendente(tel, None)
+    try:
+        link = pagamentos.criar_assinatura(tel, cod, email)
+    except Exception as e:  # noqa: BLE001
+        print("Falha ao criar assinatura:", e)
+        db.marcar_pendente(tel, cod)
+        return ("Não consegui gerar o link com esse e-mail. Confira se é o mesmo da sua conta do Mercado Pago e "
+                "mande de novo, por favor.")
+    return (f"Obrigado! Aqui está o link da assinatura do plano *{nome(cod)}* no cartão:\n{link}\n\n"
+            "Ela renova sozinha e você pode cancelar quando quiser, é só mandar *cancelar* aqui.")
+
+
+def cancelar_renovacao(tel):
+    cl = db.cliente(tel)
+    if not (cl["assinatura_id"] and cl["assinatura_status"] == "authorized"):
+        s = db.situacao(tel)
+        fim = f" Seu acesso vale até {_data(s['ativo_ate'])}." if s.get("ativo_ate") and s["motivo"] in (
+            "ativo", "limite") else ""
+        return (f"Você não tem renovação automática ativa, então não haverá nenhuma cobrança nova.{fim}\n"
+                f"Para pedir reembolso (até 7 dias da compra), escreva *quero reembolso*. "
+                f"Termos: {config.URL_PUBLICA}/termos")
+    try:
+        pagamentos.cancelar_assinatura(cl["assinatura_id"])
+    except Exception as e:  # noqa: BLE001
+        avisar_admins(f"Falha ao cancelar a assinatura de {tel} no Mercado Pago ({cl['assinatura_id']}): {e}"[:300])
+        return ("Recebi seu pedido de cancelamento, mas o Mercado Pago não respondeu agora. Vou cancelar manualmente "
+                "e te confirmo por aqui em até 1 dia útil. Nenhuma cobrança nova será feita.")
+    db.salvar_assinatura(tel, cl["assinatura_id"], "cancelled")
+    return (f"Assinatura cancelada. ✅ Não haverá novas cobranças e você continua usando até "
+            f"{_data(cl['ativo_ate'])}.\n"
+            "Se foi há menos de 7 dias do pagamento e quiser o dinheiro de volta, escreva *quero reembolso*.\n"
+            "Mudou de ideia? É só mandar *assinar*.")
 
 
 def texto_extra(telefone):
@@ -107,46 +211,82 @@ def _admin(corpo):
     partes = corpo.split()
     cmd = partes[0].lower()
     resto = partes[1:]
-    plano = PLANO_PADRAO
-    if resto and resto[-1].lower() in PLANOS:
-        plano = resto.pop().lower()
+    plano, ciclo = PLANO_PADRAO, CICLO_PADRAO
+    while resto and resto[-1].lower() in (*PLANOS, *CICLOS):
+        tok = resto.pop().lower()
+        if tok in PLANOS:
+            plano = tok
+        else:
+            ciclo = tok
+    cod = codigo(plano, ciclo)
     num = numero(" ".join(resto))
     if cmd in ("/ativar", "/desativar", "/apagar") and len(num) < 12:
-        return "Número inválido. Ex.: /ativar 11 99999-8888 pro"
+        return "Número inválido. Ex.: /ativar 11 99999-8888 pro anual"
     if cmd == "/ativar":
         db.cliente(num)
-        db.ativar(num, plano, f"manual-{uuid.uuid4().hex[:8]}", PLANOS[plano]["preco"])
-        avisar_ativacao(num, plano)
-        return f"Ativado: {num} ({plano})."
+        db.ativar(num, cod, f"manual-{uuid.uuid4().hex[:8]}", PLANOS[plano]["precos"][ciclo])
+        avisar_ativacao(num, cod)
+        return f"Ativado: {num} ({nome(cod)})."
     if cmd == "/desativar":
-        db.desativar(num)
-        return f"Desativado: {num}."
+        return f"Desativado: {num}." + desativar(num)
     if cmd == "/apagar":
         if len(num) < 12:
             return "Número inválido. Ex.: /apagar 11 99999-8888"
         return (f"Dados de {num} apagados (os registros de pagamento ficam pelo prazo legal)."
                 if apagar_cliente(num) else f"Não achei o número {num}.")
     if cmd == "/clientes":
-        linhas = [f"{c['telefone']} {c['nome'] or ''} – {c['plano'] or 'teste'} até "
+        linhas = [f"{c['telefone']} {c['nome'] or ''} – "
+                  f"{nome(codigo(c['plano'], c['ciclo'] or CICLO_PADRAO)) if c['plano'] else 'teste'}"
+                  f"{' (cartão)' if c['assinatura_status'] == 'authorized' else ''} até "
                   f"{_data(c['ativo_ate']) if c['ativo_ate'] else '-'}" for c in db.listar()[:40]]
         return "\n".join(linhas) or "Nenhum cliente ainda."
     if cmd == "/resumo":
         e = db.estatisticas()
-        return (f"Clientes: {e['clientes']} ({e['ativos']} ativos)\nReceita no mês: {_reais(e['receita_mes'])}\n"
+        return (f"Clientes: {e['clientes']} ({e['ativos']} ativos, {e['renovam']} renovam no cartão)\nReceita no mês: {_reais(e['receita_mes'])}\n"
                 f"Vídeos editados no mês: {e['videos_mes']}\nNa fila agora: {e['na_fila']}\nErros em 7 dias: {e['erros_7d']}")
-    return ("Comandos: /ativar NUMERO [basico|pro] · /desativar NUMERO · /apagar NUMERO (exclusão LGPD) · "
+    return ("Comandos: /ativar NUMERO [basico|pro] [mensal|anual] · /desativar NUMERO · /apagar NUMERO (exclusão LGPD) · "
             "/clientes · /resumo")
 
 
-def avisar_ativacao(telefone, codigo):
-    if codigo in EXTRAS:
+def avisar_ativacao(telefone, cod):
+    if cod in EXTRAS:
         s = db.situacao(telefone)
-        wa.texto(telefone, f"✅ Pagamento confirmado! {EXTRAS[codigo]['nome']} liberados. "
+        wa.texto(telefone, f"✅ Pagamento confirmado! {EXTRAS[cod]['nome']} liberados. "
                            f"Agora você tem {s['restantes']} vídeos para usar.")
         return
     s = db.situacao(telefone)
-    wa.texto(telefone, f"✅ Pagamento confirmado! Plano {PLANOS[codigo]['nome']} ativo até "
-                       f"{_data(s['ativo_ate'])}. Pode mandar seus vídeos. 🎬")
+    if s.get("renova_automatico"):
+        prox = f"A próxima cobrança no cartão é perto de {_data(s['ativo_ate'])}. Para cancelar, mande *cancelar*."
+    else:
+        prox = f"Vale até {_data(s['ativo_ate'])}."
+    wa.texto(telefone, f"✅ Pagamento confirmado! Plano {nome(cod)} ativo. {prox}\n"
+                       f"Pode mandar seus vídeos. 🎬")
+
+
+def avisar_assinatura(telefone, anterior, novo):
+    """A assinatura no cartão mudou de status no Mercado Pago (por exemplo, cancelada pelo próprio app dele)."""
+    if anterior == "authorized" and novo in ("cancelled", "paused"):
+        s = db.situacao(telefone)
+        ate = f" Você continua usando até {_data(s['ativo_ate'])}." if s.get("ativo_ate") and s["pode"] else ""
+        try:
+            wa.texto(telefone, f"Sua assinatura no cartão foi {'pausada' if novo == 'paused' else 'cancelada'} "
+                               f"e não haverá novas cobranças.{ate} Para voltar, mande *assinar*.")
+        except Exception:  # noqa: BLE001  (fora da janela de 24h a Meta recusa)
+            pass
+
+
+def desativar(telefone):
+    """Corta o acesso agora (reembolso, abuso) e para a renovação no cartão. Devolve um aviso para o admin."""
+    cl = db.cliente(telefone)
+    aviso = ""
+    if cl["assinatura_id"] and cl["assinatura_status"] == "authorized":
+        try:
+            pagamentos.cancelar_assinatura(cl["assinatura_id"])
+            aviso = " Renovação no cartão cancelada."
+        except Exception as e:  # noqa: BLE001
+            aviso = f" ATENÇÃO: não consegui cancelar a assinatura no Mercado Pago ({e}). Cancele por lá."
+    db.desativar(telefone)
+    return aviso
 
 
 def avisar_admins(texto):
@@ -232,7 +372,7 @@ def receber(msg, nome=None):
         if not s["pode"]:
             texto = texto_situacao(tel)
             if s["motivo"] != "limite":
-                texto += "\n\n" + texto_assinar(tel)
+                texto += "\n\n" + _oferta(tel)
             wa.texto(tel, texto)
             return
         if db.na_fila(tel) >= MAX_NA_FILA_POR_CLIENTE:
@@ -256,21 +396,27 @@ def receber(msg, nome=None):
         wa.texto(tel, "Recebi seu pedido para apagar seus dados. Vamos fazer a exclusão em até 15 dias e te "
                       "confirmar por aqui. Os registros de pagamento ficam guardados só pelo prazo que a lei exige.")
         avisar_admins(f"Pedido de exclusão de dados (LGPD) de {tel}. Para apagar: /apagar {tel}")
-    elif baixo in ("termos", "termos de uso", "regras", "reembolso", "cancelar", "cancelamento"):
+    elif re.match(r"^(cancelar|cancela|cancelamento)\b", baixo) and "reembolso" not in baixo:
+        wa.texto(tel, cancelar_renovacao(tel))
+    elif baixo in ("termos", "termos de uso", "regras", "reembolso"):
         wa.texto(tel, f"Nossos termos de uso: {config.URL_PUBLICA}/termos\n"
-                      "Resumo: sem renovação automática (para cancelar, basta não pagar de novo) e reembolso integral "
-                      "em até 7 dias da compra. Para pedir reembolso, escreva aqui *quero reembolso*.")
+                      "Resumo: no cartão a assinatura renova sozinha e você cancela quando quiser mandando *cancelar* "
+                      "(continua usando até o fim do período pago). No Pix não há renovação. Você tem reembolso integral em até "
+                      "7 dias da compra: escreva aqui *quero reembolso*.")
     elif "reembolso" in baixo or "estorno" in baixo or "dinheiro de volta" in baixo:
         wa.texto(tel, "Recebi seu pedido de reembolso. Vamos analisar e responder por aqui em até 2 dias úteis.")
         avisar_admins(f"Pedido de reembolso de {tel}. Se for em até 7 dias da compra, estorne no Mercado Pago e "
-                      f"mande /desativar {tel}")
+                      f"mande /desativar {tel} (isso também cancela a renovação no cartão)")
     elif "privacidade" in baixo or baixo in ("meus dados", "dados"):
         wa.texto(tel, f"Nossa política de privacidade: {config.URL_PUBLICA}/privacidade\n"
                       "Para pedir uma cópia ou a exclusão dos seus dados, mande *apagar meus dados* ou escreva para "
                       f"{config.EMAIL_CONTATO}.")
-    elif baixo.startswith("assinar"):
-        plano = next((k for k in PLANOS if k in baixo), PLANO_PADRAO)
-        wa.texto(tel, texto_assinar(tel, plano))
+    elif EMAIL.match(corpo):
+        wa.texto(tel, _receber_email(tel, corpo.lower()))
+    elif re.match(r"^(assinar|assinatura|planos?|pre[cç]os?|renovar)\b", baixo) and baixo not in (
+            "plano", "assinatura"):
+        cod = ler_plano(baixo)
+        wa.texto(tel, texto_assinar(tel, cod) if cod else texto_planos())
     elif baixo in ("extra", "extras", "pacote", "comprar"):
         wa.texto(tel, texto_extra(tel))
     elif baixo in ("plano", "status", "assinatura", "saldo"):
@@ -438,24 +584,25 @@ def _janela_aberta(tel):
 
 
 def enviar_lembretes():
-    """Avisa quem vence em até 3 dias e quem venceu ontem. Um aviso por situação."""
+    """Avisa quem vence em até 3 dias e quem venceu há pouco. Um aviso por situação.
+    Quem tem renovação automática no cartão não recebe (o Mercado Pago cobra sozinho)."""
     enviados = 0
-    for c in db.vencendo(3) + db.vencidos_recentes(2):
+    for c in db.vencendo(3) + db.vencidos_recentes(7):
         venc = datetime.fromisoformat(c["ativo_ate"])
         vencido = venc < datetime.now()
         chave = f"{'vencido' if vencido else 'vence'}-{venc.date().isoformat()}"
         if c["ultimo_lembrete"] == chave:
             continue
-        nome = (c["nome"] or "").split()[0] if c["nome"] else "tudo bem"
+        primeiro = (c["nome"] or "").split()[0] if c["nome"] else "tudo bem"
         quando = "venceu" if vencido else "vence"
         try:
             if _janela_aberta(c["telefone"]):
-                wa.texto(c["telefone"], f"Oi, {nome}! Sua assinatura {quando} em {venc.strftime('%d/%m')}.\n\n"
-                         + texto_assinar(c["telefone"], c["plano"] or PLANO_PADRAO))
+                wa.texto(c["telefone"], f"Oi, {primeiro}! Sua assinatura {quando} em {venc.strftime('%d/%m')}.\n\n"
+                         + _oferta(c["telefone"]))
             else:
                 # fora da janela de 24h só é permitido modelo aprovado; o cliente responde "assinar"
                 wa.modelo(c["telefone"], MODELO_LEMBRETE,
-                          [nome, config.NOME_SERVICO, quando, venc.strftime("%d/%m")])
+                          [primeiro, config.NOME_SERVICO, quando, venc.strftime("%d/%m")])
             db.marcar_lembrete(c["telefone"], chave)
             enviados += 1
         except Exception as e:  # noqa: BLE001

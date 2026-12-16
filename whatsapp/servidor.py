@@ -7,7 +7,9 @@ Endereços:
   GET      /termos               – termos de uso
   GET      /privacidade          – política de privacidade (link pedido pela Meta)
   GET      /saude                – para o serviço de hospedagem saber que está no ar
-  GET      /simular-pagamento    – só no modo de simulação
+  GET      /obrigado             – página de volta depois de pagar
+  GET      /simular-pagamento    – só no modo de simulação (pagamento único)
+  GET      /simular-assinatura   – só no modo de simulação (assinatura no cartão)
 """
 import hashlib
 import hmac
@@ -20,6 +22,7 @@ from flask import Flask, abort, request
 
 from . import bot, config, db, pagamentos
 from .painel import painel
+from .planos import preco
 from .privacidade import privacidade
 from .termos import termos
 
@@ -69,10 +72,16 @@ def receber():
     return "ok"  # responder rápido; a edição roda na fila
 
 
-def _confirmar(pag):
-    res = pagamentos.confirmar(pag)
+def _confirmar(pag, conferir_valor=True):
+    res = pagamentos.confirmar(pag, conferir_valor)
     if res:
         bot.avisar_ativacao(*res)
+
+
+def _assinatura_mudou(ass):
+    res = pagamentos.atualizar_assinatura(ass)
+    if res:
+        bot.avisar_assinatura(*res)
 
 
 @app.post("/webhook/mercadopago")
@@ -80,10 +89,28 @@ def mercadopago():
     d = request.get_json(silent=True) or {}
     tipo = d.get("type") or request.args.get("type") or request.args.get("topic")
     pid = (d.get("data") or {}).get("id") or request.args.get("data.id") or request.args.get("id")
-    if tipo == "payment" and pid:
-        # o aviso só diz "algo mudou"; o status real é consultado direto no Mercado Pago
-        _confirmar(pagamentos.consultar(str(pid)))
+    if not pid:
+        return "ok"
+    pid = str(pid)
+    if tipo == "payment":
+        _confirmar(pagamentos.consultar(pid))
+    elif tipo in ("subscription_preapproval", "preapproval"):
+        _assinatura_mudou(pagamentos.consultar_assinatura(pid))
+    elif tipo in ("subscription_authorized_payment", "authorized_payment"):
+        cob = pagamentos.consultar_cobranca(pid)
+        _assinatura_mudou(cob["assinatura"])
+        # o valor da assinatura foi definido por nós na criação; se o preço mudar depois, ela continua valendo
+        _confirmar(cob, conferir_valor=False)
     return "ok"
+
+
+@app.get("/obrigado")
+def obrigado():
+    return ("<!DOCTYPE html><html lang='pt-BR'><meta charset='utf-8'><meta name='viewport' "
+            "content='width=device-width, initial-scale=1'><title>Obrigado!</title>"
+            "<body style='font:18px/1.5 system-ui;text-align:center;padding:48px 20px'>"
+            "<h1>Obrigado! 🎉</h1><p>Assim que o Mercado Pago confirmar, você recebe a mensagem no WhatsApp.</p>"
+            "<p>Pode fechar esta página e voltar para a conversa.</p></body></html>")
 
 
 @app.get("/simular-pagamento")
@@ -91,9 +118,21 @@ def simular_pagamento():
     if config.MODO == "real":
         abort(404)
     ref = request.args["ref"]
-    preco = pagamentos._produto(ref.split("|")[1])[0]
-    _confirmar({"id": "sim-" + ref.split("|")[2], "status": "approved", "ref": ref, "valor": preco})
+    _confirmar({"id": "sim-" + ref.split("|")[2], "status": "approved", "ref": ref,
+                "valor": preco(ref.split("|")[1])})
     return "Pagamento simulado aprovado. Pode fechar esta página."
+
+
+@app.get("/simular-assinatura")
+def simular_assinatura():
+    """Simula o cliente pôr o cartão: a assinatura é autorizada e a primeira cobrança aprovada."""
+    if config.MODO == "real":
+        abort(404)
+    ref = request.args["ref"]
+    nonce = ref.split("|")[2]
+    _assinatura_mudou({"id": "sim-ass-" + nonce, "status": "authorized", "ref": ref})
+    _confirmar({"id": "sim-cob-" + nonce, "status": "approved", "ref": ref, "valor": preco(ref.split("|")[1])})
+    return "Assinatura simulada autorizada e primeira cobrança aprovada. Pode fechar esta página."
 
 
 def _agendador():

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from . import config
 import json
 
-from .planos import EXTRAS, PLANOS, TESTE_GRATIS_VIDEOS
+from .planos import CICLOS, DIAS_COTA, DIAS_TOLERANCIA, EXTRAS, PLANOS, TESTE_GRATIS_VIDEOS, codigo, separar
 
 _lock = threading.Lock()
 
@@ -64,7 +64,13 @@ def iniciar():
         existentes = {r[1] for r in c.execute("PRAGMA table_info(clientes)")}
         for col, tipo in (("cor", "TEXT DEFAULT 'amarelo'"), ("maiusculas", "INTEGER DEFAULT 1"),
                           ("foco_x", "REAL DEFAULT 0.5"), ("total_videos", "INTEGER DEFAULT 0"),
-                          ("ultimo_lembrete", "TEXT")):
+                          ("ultimo_lembrete", "TEXT"),
+                          ("ciclo", "TEXT"),                 # mensal ou anual
+                          ("cota_inicio", "TEXT"),           # início da janela de 30 dias da cota de vídeos
+                          ("email", "TEXT"),                 # pedido só para a assinatura no cartão
+                          ("assinatura_id", "TEXT"),         # id da assinatura (preapproval) no Mercado Pago
+                          ("assinatura_status", "TEXT"),     # authorized, paused, cancelled, pending
+                          ("pendente", "TEXT")):             # plano escolhido esperando o e-mail
             if col not in existentes:
                 c.execute(f"ALTER TABLE clientes ADD COLUMN {col} {tipo}")
 
@@ -95,23 +101,54 @@ def mensagem_nova(msg_id, telefone) -> bool:
             return False
 
 
+def _renova_automatico(cl):
+    return bool(cl.get("assinatura_id")) and cl.get("assinatura_status") == "authorized"
+
+
+def _ativo(cl):
+    if not cl["ativo_ate"]:
+        return False
+    fim = datetime.fromisoformat(cl["ativo_ate"])
+    if _renova_automatico(cl):
+        fim += timedelta(days=DIAS_TOLERANCIA)  # dá tempo de a cobrança do cartão passar
+    return fim >= _agora()
+
+
+def _rolar_cota(c, cl):
+    """Plano anual: a cota de vídeos recomeça a cada 30 dias."""
+    if cl["ciclo"] != "anual" or not cl["cota_inicio"]:
+        return cl
+    inicio = datetime.fromisoformat(cl["cota_inicio"])
+    passados = (_agora() - inicio).days // DIAS_COTA
+    if passados > 0:
+        inicio += timedelta(days=DIAS_COTA * passados)
+        c.execute("UPDATE clientes SET cota_inicio=?, videos_mes=0 WHERE telefone=?",
+                  (inicio.isoformat(), cl["telefone"]))
+        cl = {**cl, "cota_inicio": inicio.isoformat(), "videos_mes": 0}
+    return cl
+
+
 def situacao(telefone):
     """Diz se o cliente pode mandar vídeo agora e por quê."""
     cl = cliente(telefone)
-    usados = cl["videos_mes"] or 0
-    ativo = bool(cl["ativo_ate"]) and datetime.fromisoformat(cl["ativo_ate"]) >= _agora()
-    if ativo:
+    if _ativo(cl):
+        with _lock, _con() as c:
+            cl = _rolar_cota(c, cl)
         limite = PLANOS[cl["plano"]]["videos_mes"]
-        restantes = limite - usados + cl["extras"]
+        restantes = limite - (cl["videos_mes"] or 0) + cl["extras"]
+        cota_fim = (datetime.fromisoformat(cl["cota_inicio"]) + timedelta(days=DIAS_COTA)).isoformat() \
+            if cl["ciclo"] == "anual" and cl["cota_inicio"] else None
         return {"pode": restantes > 0, "motivo": "ativo" if restantes > 0 else "limite",
                 "restantes": max(0, restantes), "limite": limite, "plano": cl["plano"],
-                "ativo_ate": cl["ativo_ate"]}
+                "ciclo": cl["ciclo"] or "mensal", "ativo_ate": cl["ativo_ate"], "cota_renova": cota_fim,
+                "renova_automatico": _renova_automatico(cl)}
     if not cl["ativo_ate"]:
         gratis = TESTE_GRATIS_VIDEOS - cl["videos_gratis_usados"]
         if gratis > 0:
             return {"pode": True, "motivo": "teste", "restantes": gratis}
         return {"pode": False, "motivo": "teste_acabou", "restantes": 0}
-    return {"pode": False, "motivo": "vencido", "restantes": 0, "ativo_ate": cl["ativo_ate"]}
+    return {"pode": False, "motivo": "vencido", "restantes": 0, "ativo_ate": cl["ativo_ate"],
+            "plano": cl["plano"], "ciclo": cl["ciclo"] or "mensal"}
 
 
 def registrar_uso(telefone):
@@ -121,8 +158,7 @@ def registrar_uso(telefone):
             c.execute("UPDATE clientes SET videos_gratis_usados = videos_gratis_usados + 1, "
                       "total_videos = total_videos + 1 WHERE telefone=?", (telefone,))
             return
-        r = c.execute("SELECT mes_ref, videos_mes, extras, plano FROM clientes WHERE telefone=?",
-                      (telefone,)).fetchone()
+        r = c.execute("SELECT videos_mes, extras, plano FROM clientes WHERE telefone=?", (telefone,)).fetchone()
         usados = r["videos_mes"] or 0
         limite = PLANOS[r["plano"]]["videos_mes"]
         if usados >= limite and r["extras"] > 0:
@@ -132,28 +168,47 @@ def registrar_uso(telefone):
         c.execute("UPDATE clientes SET total_videos = total_videos + 1 WHERE telefone=?", (telefone,))
 
 
-def ativar(telefone, plano, pagamento_id, valor, dias=None):
-    """Ativa/renova. Renovação antes do vencimento soma os dias ao fim atual."""
-    dias = dias or PLANOS[plano]["dias"]
+def ativar(telefone, cod, pagamento_id, valor, dias=None):
+    """Ativa/renova o plano 'cod' ('basico-mensal', 'pro-anual'...; 'pro' = mensal).
+    Renovação antes do vencimento soma os dias ao fim atual. Cada pagamento libera de novo a cota de vídeos."""
+    plano, ciclo = separar(cod)
+    dias = dias or CICLOS[ciclo]["dias"]
     cl = cliente(telefone)
     with _lock, _con() as c:
         if c.execute("SELECT 1 FROM pagamentos WHERE id=? AND status='aprovado'", (pagamento_id,)).fetchone():
             return False  # já creditado
-        base = _agora()
+        agora = _agora()
+        base = agora
         if cl["ativo_ate"] and datetime.fromisoformat(cl["ativo_ate"]) > base:
             base = datetime.fromisoformat(cl["ativo_ate"])
         fim = (base + timedelta(days=dias)).replace(hour=23, minute=59, second=0, microsecond=0)
-        # cada pagamento libera de novo todos os vídeos do plano
-        c.execute("UPDATE clientes SET plano=?, ativo_ate=?, videos_mes=0 WHERE telefone=?",
-                  (plano, fim.isoformat(), telefone))
+        c.execute("UPDATE clientes SET plano=?, ciclo=?, ativo_ate=?, videos_mes=0, cota_inicio=? WHERE telefone=?",
+                  (plano, ciclo, fim.isoformat(), agora.isoformat(), telefone))
         c.execute("INSERT OR REPLACE INTO pagamentos VALUES (?,?,?,?,?,?)",
-                  (pagamento_id, telefone, plano, valor, "aprovado", _agora().isoformat()))
+                  (pagamento_id, telefone, codigo(plano, ciclo), valor, "aprovado", agora.isoformat()))
         return True
+
+
+def salvar_assinatura(telefone, assinatura_id, status):
+    with _lock, _con() as c:
+        c.execute("UPDATE clientes SET assinatura_id=?, assinatura_status=? WHERE telefone=?",
+                  (assinatura_id, status, telefone))
+
+
+def salvar_email(telefone, email):
+    with _lock, _con() as c:
+        c.execute("UPDATE clientes SET email=? WHERE telefone=?", (email, telefone))
+
+
+def marcar_pendente(telefone, cod):
+    with _lock, _con() as c:
+        c.execute("UPDATE clientes SET pendente=? WHERE telefone=?", (cod, telefone))
 
 
 def desativar(telefone):
     with _lock, _con() as c:
-        c.execute("UPDATE clientes SET ativo_ate=? WHERE telefone=?",
+        c.execute("UPDATE clientes SET ativo_ate=?, assinatura_status=CASE WHEN assinatura_id IS NULL "
+                  "THEN assinatura_status ELSE 'cancelled' END WHERE telefone=?",
                   ((_agora() - timedelta(minutes=1)).isoformat(), telefone))
 
 
@@ -166,7 +221,9 @@ def vencendo(em_dias=3):
     lim = (_agora() + timedelta(days=em_dias)).isoformat()
     with _lock, _con() as c:
         return [dict(r) for r in c.execute(
-            "SELECT * FROM clientes WHERE ativo_ate BETWEEN ? AND ?", (_agora().isoformat(), lim))]
+            "SELECT * FROM clientes WHERE ativo_ate BETWEEN ? AND ? "
+            "AND NOT (assinatura_id IS NOT NULL AND assinatura_status='authorized')",
+            (_agora().isoformat(), lim))]
 
 
 def comprar_extra(telefone, pacote, pagamento_id, valor):
@@ -255,6 +312,8 @@ def estatisticas():
         return {
             "clientes": um("SELECT COUNT(*) FROM clientes"),
             "ativos": um("SELECT COUNT(*) FROM clientes WHERE ativo_ate >= ?", _agora().isoformat()),
+            "renovam": um("SELECT COUNT(*) FROM clientes WHERE assinatura_status='authorized' AND ativo_ate >= ?",
+                          (_agora() - timedelta(days=DIAS_TOLERANCIA)).isoformat()),
             "receita_mes": um("SELECT COALESCE(SUM(valor),0) FROM pagamentos WHERE status='aprovado' "
                               "AND substr(criado_em,1,7)=?", mes),
             "videos_mes": um("SELECT COUNT(*) FROM trabalhos WHERE status='pronto' AND tipo='editar' "
@@ -299,11 +358,14 @@ def marcar_lembrete(telefone, chave):
         c.execute("UPDATE clientes SET ultimo_lembrete=? WHERE telefone=?", (chave, telefone))
 
 
-def vencidos_recentes(dias=2):
+def vencidos_recentes(dias=7):
+    """Venceram há pouco (quem renova no cartão só aparece depois da tolerância de cobrança)."""
     lim = (_agora() - timedelta(days=dias)).isoformat()
     with _lock, _con() as c:
         return [dict(r) for r in c.execute(
-            "SELECT * FROM clientes WHERE ativo_ate BETWEEN ? AND ?", (lim, _agora().isoformat()))]
+            "SELECT * FROM clientes WHERE ativo_ate BETWEEN ? AND ? "
+            "AND NOT (assinatura_id IS NOT NULL AND assinatura_status='authorized')",
+            (lim, _agora().isoformat()))]
 
 
 def apagar_cliente(telefone):

@@ -18,21 +18,39 @@ de linguagem, com legenda animada e, se pedir, em todos os formatos.
 | `posição direita` (esquerda, centro, direita) | Ajusta o corte vertical para quem não grava centralizado |
 | `refazer` | Refaz o último vídeo com as preferências novas. Não gasta vídeo |
 | `plano` | Até quando a assinatura vale e quantos vídeos restam |
-| `assinar` / `assinar pro` | Link de pagamento (Pix ou cartão) |
+| `assinar` | Lista os planos (mensal e anual) |
+| `assinar pro anual` (ou `basico mensal`, etc.) | Link da assinatura no cartão e link do Pix |
+| um e-mail, ex. `maria@gmail.com` | Guarda o e-mail e manda o link da assinatura no cartão |
+| `cancelar` | Cancela a renovação no cartão. O cliente continua usando até o fim do período pago |
 | `extra` | Link do pacote de +10 vídeos, para quem passou do limite do mês |
 
 Correções e "refazer" funcionam por 24 horas depois da entrega. Depois disso, o vídeo é apagado do servidor.
 
 ## Planos e preços
 
-Em `whatsapp/planos.py`: Básico R$ 49 (20 vídeos por 30 dias), Pro R$ 99 (60 vídeos por 30 dias), pacote extra
-+10 vídeos por R$ 29, 2 vídeos grátis de teste. Mude os valores ali quando quiser.
+Em `whatsapp/planos.py`. Mude os valores ali quando quiser; os termos e as mensagens mudam junto.
+
+| Plano | Mensal | Anual | Vídeos |
+|---|---|---|---|
+| Básico | R$ 49 | R$ 490 (2 meses grátis) | 20 a cada 30 dias |
+| Pro | R$ 99 | R$ 990 (2 meses grátis) | 60 a cada 30 dias |
+
+Também há o pacote extra de +10 vídeos por R$ 29 e 2 vídeos grátis de teste. No plano anual, a cota de vídeos
+recomeça a cada 30 dias.
 
 ## Controle de pagamento
 
 - Cada cliente é identificado pelo número de WhatsApp.
-- O link de pagamento leva o número junto. Quando o Mercado Pago confirma, o robô ativa
-  30 dias e avisa o cliente. Renovando antes de vencer, os dias se somam.
+- Duas formas de pagar o plano:
+  - **Cartão (assinatura):** renova sozinho todo mês ou todo ano. O Mercado Pago exige o e-mail da conta do
+    cliente, então o robô pede o e-mail uma vez e guarda. O cliente cancela mandando `cancelar` (ou pelo app do
+    Mercado Pago) e continua usando até o fim do que já pagou. Se a cobrança falhar, o acesso continua por mais
+    5 dias enquanto o Mercado Pago tenta de novo.
+  - **Pix (pagamento único):** libera 30 ou 365 dias, sem renovação. O robô lembra perto do vencimento.
+- Os links levam o número junto. Quando o Mercado Pago confirma, o robô ativa o plano e avisa o cliente.
+  Pagando antes de vencer, os dias se somam.
+- Quem assina outro plano no cartão tem a assinatura antiga cancelada automaticamente, para não pagar duas.
+- Quem tem renovação no cartão não recebe lembrete de vencimento.
 - Sem assinatura ativa ou depois do limite, o robô não edita e manda o link.
 - Se a edição falhar, o vídeo não é descontado. O cliente recebe um aviso, e você também.
 
@@ -40,21 +58,22 @@ Em `whatsapp/planos.py`: Básico R$ 49 (20 vídeos por 30 dias), Pro R$ 99 (60 v
 
 Abra `https://SEU-ENDERECO/painel` (usuário `admin`, senha em `PAINEL_SENHA`). Funciona no celular. Mostra:
 - assinantes ativos, receita do mês, vídeos editados, fila e erros;
-- todos os clientes, com situação e uso, e botão para desativar;
+- todos os clientes, com situação, plano (mensal ou anual), forma de renovação, uso e botão para desativar;
 - um formulário para **ativar manualmente** quem pagou por Pix direto para você;
 - os últimos vídeos e pagamentos;
 - botões para rodar a rotina diária e baixar uma cópia do banco de dados.
 
 Também dá para administrar pelo WhatsApp, se o seu número estiver em `ADMINS`:
-`/ativar 11 99999-8888 pro`, `/desativar 11 99999-8888`, `/clientes`, `/resumo`.
+`/ativar 11 99999-8888 pro anual`, `/desativar 11 99999-8888`, `/clientes`, `/resumo`.
+`/desativar` corta o acesso na hora e também cancela a renovação no cartão.
 
 ## Termos de uso, política de privacidade e LGPD
 
 - Os termos ficam em `https://SEU-ENDERECO/termos`, e a política em `https://SEU-ENDERECO/privacidade`. Use
   esses links no cadastro do app na Meta. Preços e limites nos termos vêm de `planos.py`, então mudam junto.
 - O link dos termos vai junto em toda mensagem de pagamento.
-- **Reembolso (até 7 dias da compra, valor integral):** quando o cliente pede, o robô te avisa. Faça o estorno no
-  painel do Mercado Pago e mande `/desativar NUMERO`.
+- **Reembolso (até 7 dias da compra ou da renovação, valor integral):** quando o cliente pede, o robô te avisa.
+  Faça o estorno no painel do Mercado Pago e mande `/desativar NUMERO` (isso também cancela a renovação no cartão).
 - Preencha `RESPONSAVEL`, `DOCUMENTO`, `EMAIL_CONTATO` e `HOSPEDAGEM`. Sem isso, a página mostra campos entre colchetes.
 - Se o cliente mandar "apagar meus dados", o robô confirma o pedido e te avisa. Para apagar: `/apagar NUMERO`
   no WhatsApp ou o botão "Apagar dados" no painel. Os registros de pagamento ficam pelo prazo legal.
@@ -95,7 +114,11 @@ python -m whatsapp.simular video1.mp4 video2.mp4  # conversa completa com ediç�
 1. **Meta:** conta no Meta Business e um app em developers.facebook.com com o produto WhatsApp.
    Use um número exclusivo para o robô (não pode estar em uso no WhatsApp comum). Gere um token
    permanente (usuário do sistema no Business Manager) e anote o ID do número e a chave secreta do app.
-2. **Mercado Pago:** credenciais de produção em mercadopago.com.br/developers (Access Token).
+2. **Mercado Pago:** credenciais de produção em mercadopago.com.br/developers (Access Token). Em
+   "Webhooks", cadastre `https://SEU-ENDERECO/webhook/mercadopago` e marque os eventos **Pagamentos**,
+   **Planos e assinaturas** (assinaturas e pagamentos recorrentes). Antes de abrir para clientes, teste com as
+   credenciais e os usuários de teste do Mercado Pago: na assinatura, o e-mail precisa ser o da conta de teste
+   que vai pagar.
 3. **Hospedagem** com Docker e disco permanente. Opções: Railway, Render, Fly.io ou uma VPS.
    Custo estimado: R$ 100 a 300 por mês no começo. Recomendado: 2 vCPUs e 4 GB de memória.
 
@@ -136,5 +159,6 @@ Em WhatsApp > Configuração > Webhook: URL `https://SEU-ENDERECO/webhook/whatsa
 - **Tamanho:** o WhatsApp aceita vídeos de até 16 MB. O robô recomprime automaticamente quando passa.
 - **Custos da Meta:** a Meta cobra por algumas conversas, conforme a tabela dela para o Brasil.
 - **Privacidade:** o vídeo original do cliente é apagado assim que a edição termina; o editado, em 24 horas.
-- **Não testado aqui:** a conexão com a Meta e o Mercado Pago de verdade, e a montagem da imagem Docker.
+- **Não testado aqui:** a conexão com a Meta e o Mercado Pago de verdade (incluindo as assinaturas no cartão), e a
+  montagem da imagem Docker.
   Esta sessão não tem acesso a esses serviços. Todo o resto foi testado com simulação e com vídeos reais.

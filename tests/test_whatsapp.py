@@ -48,7 +48,7 @@ def test_teste_gratis_e_bloqueio(ambiente):
     assert sum(r["tipo"] == "video" for r in respostas()) == TESTE_GRATIS_VIDEOS
     mandar_video(ambiente=ambiente)
     assert sum(r["tipo"] == "video" for r in respostas()) == TESTE_GRATIS_VIDEOS  # não editou o 3º
-    assert "simular-pagamento" in ultima_texto()
+    assert "assinar pro anual" in ultima_texto()  # mostra os planos
 
 
 def test_pagamento_ativa_e_conta_uso(ambiente):
@@ -294,3 +294,163 @@ def test_termos_e_reembolso(ambiente):
     bot.receber(msg("text", body="quero reembolso"))
     assert any(r["para"] == TEL and "pedido de reembolso" in r.get("texto", "") for r in respostas())
     assert any(r["para"] == "5511900000001" and "reembolso" in r.get("texto", "") for r in respostas())
+
+
+# ---------------------------------------------------------------- planos mensal/anual e assinatura no cartão
+
+def _admin_msg(texto):
+    global n
+    n += 1
+    bot.receber({"from": "5511900000001", "id": f"adm{n}", "type": "text", "text": {"body": texto}})
+
+
+def test_menu_de_planos_e_pix_anual(ambiente):
+    bot.receber(msg("text", body="assinar"))
+    menu = ultima_texto()
+    assert "R$ 49,00/mês" in menu and "R$ 490,00/ano" in menu and "R$ 990,00/ano" in menu
+    assert "assinar basico anual" in menu
+    bot.receber(msg("text", body="assinar pro anual"))
+    t = ultima_texto()
+    assert "Pro anual" in t and "R$ 990,00" in t and "simular-pagamento" in t and "e-mail" in t
+    ref = t.split("simular-pagamento?ref=")[1].split()[0]
+    assert ref.split("|")[1] == "pro-anual"
+    from whatsapp.servidor import app
+    assert app.test_client().get(f"/simular-pagamento?ref={ref}").status_code == 200
+    s = db.situacao(TEL)
+    assert s["plano"] == "pro" and s["ciclo"] == "anual" and not s["renova_automatico"]
+    dias = (datetime.fromisoformat(s["ativo_ate"]) - datetime.now()).days
+    assert 364 <= dias <= 365
+    assert "Pro anual" in [r for r in respostas() if r["tipo"] == "texto"][-1]["texto"]
+
+
+def test_valor_menor_que_o_anual_nao_ativa(ambiente):
+    assert pagamentos.confirmar({"id": "z", "status": "approved", "ref": f"{TEL}|pro-anual|x", "valor": 99.0}) is None
+
+
+def test_cota_do_anual_renova_a_cada_30_dias(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "basico-anual", "an1", 490)
+    limite = PLANOS["basico"]["videos_mes"]
+    with db._con() as c:
+        c.execute("UPDATE clientes SET videos_mes=? WHERE telefone=?", (limite, TEL))
+    assert db.situacao(TEL)["motivo"] == "limite"
+    with db._con() as c:  # passaram 31 dias
+        c.execute("UPDATE clientes SET cota_inicio=? WHERE telefone=?",
+                  ((datetime.now() - timedelta(days=31)).isoformat(), TEL))
+    s = db.situacao(TEL)
+    assert s["motivo"] == "ativo" and s["restantes"] == limite
+    inicio = datetime.fromisoformat(db.cliente(TEL)["cota_inicio"])
+    assert 0 <= (datetime.now() - inicio).days <= 1
+
+
+def test_cota_do_mensal_nao_rola_sozinha(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "basico-mensal", "m1", 49)
+    with db._con() as c:
+        c.execute("UPDATE clientes SET videos_mes=?, cota_inicio=? WHERE telefone=?",
+                  (PLANOS["basico"]["videos_mes"], (datetime.now() - timedelta(days=31)).isoformat(), TEL))
+    assert db.situacao(TEL)["motivo"] == "limite"
+
+
+def test_assinatura_no_cartao_pede_email_e_cancela(ambiente):
+    from whatsapp.servidor import app
+    bot.receber(msg("text", body="assinar basico mensal"))
+    assert "e-mail" in ultima_texto() and db.cliente(TEL)["pendente"] == "basico-mensal"
+    bot.receber(msg("text", body="Maria@Exemplo.com"))
+    t = ultima_texto()
+    assert "simular-assinatura" in t and db.cliente(TEL)["email"] == "maria@exemplo.com"
+    assert db.cliente(TEL)["pendente"] is None
+    ref = t.split("simular-assinatura?ref=")[1].split()[0]
+    app.test_client().get(f"/simular-assinatura?ref={ref}")
+    s = db.situacao(TEL)
+    assert s["motivo"] == "ativo" and s["renova_automatico"] and s["ciclo"] == "mensal"
+    assert "cancelar" in ultima_texto()
+    # sem lembrete de vencimento: o cartão renova sozinho
+    with db._con() as c:
+        c.execute("UPDATE clientes SET ativo_ate=? WHERE telefone=?", ((datetime.now() + timedelta(days=1)).isoformat(), TEL))
+    db.mensagem_nova("j1", TEL)
+    assert bot.enviar_lembretes() == 0
+    # vencido há 2 dias, mas o cartão ainda está sendo cobrado: continua usando
+    with db._con() as c:
+        c.execute("UPDATE clientes SET ativo_ate=? WHERE telefone=?", ((datetime.now() - timedelta(days=2)).isoformat(), TEL))
+    assert db.situacao(TEL)["pode"]
+    # próximo email já fica guardado: novo "assinar" gera link direto
+    bot.receber(msg("text", body="assinar pro"))
+    assert "simular-assinatura" in ultima_texto()
+    # cancela
+    bot.receber(msg("text", body="cancelar"))
+    assert "Assinatura cancelada" in ultima_texto() and db.cliente(TEL)["assinatura_status"] == "cancelled"
+    assert db.situacao(TEL)["motivo"] == "vencido"  # sem cartão não há tolerância
+    bot.receber(msg("text", body="cancelar"))
+    assert "não tem renovação automática" in ultima_texto()
+
+
+def test_renovacao_no_cartao_pelo_webhook(ambiente, monkeypatch):
+    from whatsapp.servidor import app
+    db.cliente(TEL, "Ana")
+    ref = f"{TEL}|basico-mensal|n1"
+    ass = {"id": "PRE1", "status": "authorized", "ref": ref}
+    monkeypatch.setattr(pagamentos, "consultar_assinatura", lambda i: dict(ass))
+    cobrancas = {"C1": "P1", "C2": "P2"}
+    monkeypatch.setattr(pagamentos, "consultar_cobranca", lambda i: {
+        "id": cobrancas[i], "status": "approved", "ref": ref, "valor": 39.0, "assinatura": dict(ass)})
+    cli = app.test_client()
+    cli.post("/webhook/mercadopago", json={"type": "subscription_preapproval", "data": {"id": "PRE1"}})
+    assert db.cliente(TEL)["assinatura_id"] == "PRE1"
+    # valor antigo (preço mudou depois): a assinatura continua valendo
+    cli.post("/webhook/mercadopago", json={"type": "subscription_authorized_payment", "data": {"id": "C1"}})
+    fim1 = datetime.fromisoformat(db.situacao(TEL)["ativo_ate"])
+    cli.post("/webhook/mercadopago", json={"type": "subscription_authorized_payment", "data": {"id": "C1"}})  # repetido
+    assert datetime.fromisoformat(db.situacao(TEL)["ativo_ate"]) == fim1
+    cli.post("/webhook/mercadopago", json={"type": "subscription_authorized_payment", "data": {"id": "C2"}})
+    assert (datetime.fromisoformat(db.situacao(TEL)["ativo_ate"]) - fim1).days == 30
+    # cancelada pelo app do Mercado Pago: cliente é avisado e mantém o acesso pago
+    ass["status"] = "cancelled"
+    cli.post("/webhook/mercadopago", json={"type": "subscription_preapproval", "data": {"id": "PRE1"}})
+    assert "foi cancelada" in ultima_texto() and db.situacao(TEL)["pode"]
+
+
+def test_trocar_de_plano_cancela_assinatura_antiga(ambiente, monkeypatch):
+    canceladas = []
+    monkeypatch.setattr(pagamentos, "cancelar_assinatura", canceladas.append)
+    db.cliente(TEL)
+    pagamentos.atualizar_assinatura({"id": "A1", "status": "authorized", "ref": f"{TEL}|basico-mensal|1"})
+    pagamentos.atualizar_assinatura({"id": "A2", "status": "authorized", "ref": f"{TEL}|pro-anual|2"})
+    assert canceladas == ["A1"] and db.cliente(TEL)["assinatura_id"] == "A2"
+    # uma assinatura antiga que só agora mudou de status não sobrescreve a atual
+    pagamentos.atualizar_assinatura({"id": "A1", "status": "cancelled", "ref": f"{TEL}|basico-mensal|1"})
+    assert db.cliente(TEL)["assinatura_id"] == "A2" and db.cliente(TEL)["assinatura_status"] == "authorized"
+
+
+def test_admin_ativa_anual_e_desativar_cancela_cartao(ambiente, monkeypatch):
+    canceladas = []
+    monkeypatch.setattr(pagamentos, "cancelar_assinatura", canceladas.append)
+    _admin_msg("/ativar 11 98888-7777 pro anual")
+    s = db.situacao(TEL)
+    assert s["plano"] == "pro" and s["ciclo"] == "anual"
+    db.salvar_assinatura(TEL, "A9", "authorized")
+    _admin_msg(f"/desativar {TEL}")
+    assert canceladas == ["A9"] and "cancelada" in ultima_texto()
+    assert not db.situacao(TEL)["pode"]
+
+
+def test_painel_mostra_ciclo_e_renovacao(ambiente):
+    from whatsapp.servidor import app
+    from whatsapp.painel import _token
+    db.cliente(TEL, "Ana")
+    db.ativar(TEL, "pro-anual", "p1", 990)
+    db.salvar_assinatura(TEL, "A1", "authorized")
+    auth = {"Authorization": "Basic " + __import__("base64").b64encode(b"admin:senha-teste").decode()}
+    cli = app.test_client()
+    html = cli.get("/painel", headers=auth).data.decode()
+    assert "Pro anual" in html and "Cartão (automática)" in html and "Básico anual" in html
+    cli.post("/painel/ativar", headers=auth, data={"telefone": "21977776666", "plano": "basico-anual", "t": _token()})
+    assert db.situacao("5521977776666")["ciclo"] == "anual"
+
+
+def test_termos_falam_de_assinatura(ambiente):
+    from whatsapp.servidor import app
+    html = app.test_client().get("/termos").data.decode()
+    assert "R$ 490,00 por ano" in html and "cancelar" in html and "até o fim do período" in html
+    priv = app.test_client().get("/privacidade").data.decode()
+    assert "E-mail" in priv
