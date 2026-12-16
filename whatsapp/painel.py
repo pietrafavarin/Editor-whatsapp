@@ -87,7 +87,7 @@ PAGINA = """<!DOCTYPE html>
 
 <h2>Clientes</h2>
 <div class="tabela"><table>
-<tr><th>Nome</th><th>WhatsApp</th><th>Situação</th><th>Plano</th><th>Ativo até</th><th>Vídeos no mês</th><th>Total</th><th></th></tr>
+<tr><th>Nome</th><th>WhatsApp</th><th>Situação</th><th>Plano</th><th>Ativo até</th><th>Vídeos usados</th><th>Total</th><th></th></tr>
 {% for c in clientes %}<tr>
  <td>{{ c.nome or '-' }}</td><td>{{ c.telefone }}</td>
  <td class="{{ c.classe }}">{{ c.situacao }}</td><td>{{ c.plano_nome }}</td><td>{{ c.ate }}</td>
@@ -137,8 +137,7 @@ def inicio():
             situacao, classe = "Vencido", "venc"
         else:
             situacao, classe = "Teste grátis", "teste"
-        mes = agora.strftime("%Y-%m")
-        uso = (c["videos_mes"] if c["mes_ref"] == mes else 0) if c["plano"] else c["videos_gratis_usados"]
+        uso = (c["videos_mes"] or 0) if c["plano"] else c["videos_gratis_usados"]
         if c["plano"]:
             uso = f"{uso} de {PLANOS[c['plano']]['videos_mes']}" + (f" (+{c['extras']} extras)" if c["extras"] else "")
         clientes.append({**c, "situacao": situacao, "classe": classe, "uso": uso, "ate": _fmt_data(c["ativo_ate"]),

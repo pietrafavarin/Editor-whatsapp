@@ -27,8 +27,8 @@ def iniciar():
             nome TEXT,
             plano TEXT,
             ativo_ate TEXT,            -- ISO; NULL = nunca assinou
-            mes_ref TEXT,              -- 'AAAA-MM' do contador abaixo
-            videos_mes INTEGER DEFAULT 0,
+            mes_ref TEXT,              -- (não usado; mantido por compatibilidade)
+            videos_mes INTEGER DEFAULT 0, -- vídeos usados no período pago atual (zera a cada pagamento)
             videos_gratis_usados INTEGER DEFAULT 0,
             extras INTEGER DEFAULT 0,  -- vídeos extras comprados
             criado_em TEXT
@@ -98,8 +98,7 @@ def mensagem_nova(msg_id, telefone) -> bool:
 def situacao(telefone):
     """Diz se o cliente pode mandar vídeo agora e por quê."""
     cl = cliente(telefone)
-    mes = _agora().strftime("%Y-%m")
-    usados = cl["videos_mes"] if cl["mes_ref"] == mes else 0
+    usados = cl["videos_mes"] or 0
     ativo = bool(cl["ativo_ate"]) and datetime.fromisoformat(cl["ativo_ate"]) >= _agora()
     if ativo:
         limite = PLANOS[cl["plano"]]["videos_mes"]
@@ -117,7 +116,6 @@ def situacao(telefone):
 
 def registrar_uso(telefone):
     sit = situacao(telefone)
-    mes = _agora().strftime("%Y-%m")
     with _lock, _con() as c:
         if sit["motivo"] == "teste":
             c.execute("UPDATE clientes SET videos_gratis_usados = videos_gratis_usados + 1, "
@@ -125,13 +123,12 @@ def registrar_uso(telefone):
             return
         r = c.execute("SELECT mes_ref, videos_mes, extras, plano FROM clientes WHERE telefone=?",
                       (telefone,)).fetchone()
-        usados = r["videos_mes"] if r["mes_ref"] == mes else 0
+        usados = r["videos_mes"] or 0
         limite = PLANOS[r["plano"]]["videos_mes"]
         if usados >= limite and r["extras"] > 0:
             c.execute("UPDATE clientes SET extras = extras - 1 WHERE telefone=?", (telefone,))
         else:
-            c.execute("UPDATE clientes SET mes_ref=?, videos_mes=? WHERE telefone=?",
-                      (mes, usados + 1, telefone))
+            c.execute("UPDATE clientes SET videos_mes=? WHERE telefone=?", (usados + 1, telefone))
         c.execute("UPDATE clientes SET total_videos = total_videos + 1 WHERE telefone=?", (telefone,))
 
 
@@ -146,7 +143,9 @@ def ativar(telefone, plano, pagamento_id, valor, dias=None):
         if cl["ativo_ate"] and datetime.fromisoformat(cl["ativo_ate"]) > base:
             base = datetime.fromisoformat(cl["ativo_ate"])
         fim = (base + timedelta(days=dias)).replace(hour=23, minute=59, second=0, microsecond=0)
-        c.execute("UPDATE clientes SET plano=?, ativo_ate=? WHERE telefone=?", (plano, fim.isoformat(), telefone))
+        # cada pagamento libera de novo todos os vídeos do plano
+        c.execute("UPDATE clientes SET plano=?, ativo_ate=?, videos_mes=0 WHERE telefone=?",
+                  (plano, fim.isoformat(), telefone))
         c.execute("INSERT OR REPLACE INTO pagamentos VALUES (?,?,?,?,?,?)",
                   (pagamento_id, telefone, plano, valor, "aprovado", _agora().isoformat()))
         return True

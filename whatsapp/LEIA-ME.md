@@ -25,7 +25,7 @@ Correções e "refazer" funcionam por 24 horas depois da entrega. Depois disso, 
 
 ## Planos e preços
 
-Em `whatsapp/planos.py`: Básico R$ 49 (20 vídeos), Pro R$ 99 (60 vídeos), pacote extra
+Em `whatsapp/planos.py`: Básico R$ 49 (20 vídeos por 30 dias), Pro R$ 99 (60 vídeos por 30 dias), pacote extra
 +10 vídeos por R$ 29, 2 vídeos grátis de teste. Mude os valores ali quando quiser.
 
 ## Controle de pagamento
@@ -48,9 +48,13 @@ Abra `https://SEU-ENDERECO/painel` (usuário `admin`, senha em `PAINEL_SENHA`). 
 Também dá para administrar pelo WhatsApp, se o seu número estiver em `ADMINS`:
 `/ativar 11 99999-8888 pro`, `/desativar 11 99999-8888`, `/clientes`, `/resumo`.
 
-## Política de privacidade e LGPD
+## Termos de uso, política de privacidade e LGPD
 
-- A política fica em `https://SEU-ENDERECO/privacidade`. Use esse link no cadastro do app na Meta.
+- Os termos ficam em `https://SEU-ENDERECO/termos`, e a política em `https://SEU-ENDERECO/privacidade`. Use
+  esses links no cadastro do app na Meta. Preços e limites nos termos vêm de `planos.py`, então mudam junto.
+- O link dos termos vai junto em toda mensagem de pagamento.
+- **Reembolso (até 7 dias da compra, valor integral):** quando o cliente pede, o robô te avisa. Faça o estorno no
+  painel do Mercado Pago e mande `/desativar NUMERO`.
 - Preencha `RESPONSAVEL`, `DOCUMENTO`, `EMAIL_CONTATO` e `HOSPEDAGEM`. Sem isso, a página mostra campos entre colchetes.
 - Se o cliente mandar "apagar meus dados", o robô confirma o pedido e te avisa. Para apagar: `/apagar NUMERO`
   no WhatsApp ou o botão "Apagar dados" no painel. Os registros de pagamento ficam pelo prazo legal.

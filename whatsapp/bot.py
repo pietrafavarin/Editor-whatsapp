@@ -51,7 +51,7 @@ def texto_ajuda(nome=None):
             "*Preferências:* *cor* amarelo/verde/rosa/branco · *letras* maiúsculas/normais · "
             "*posição* esquerda/centro/direita\n\n"
             "*plano* mostra sua assinatura · *assinar* manda o link de pagamento · "
-            "*privacidade* mostra como cuidamos dos seus dados")
+            "*termos* e *privacidade* mostram as regras e como cuidamos dos seus dados")
 
 
 def texto_situacao(telefone):
@@ -59,12 +59,12 @@ def texto_situacao(telefone):
     if s["motivo"] == "ativo":
         p = PLANOS[s["plano"]]
         return (f"✅ Plano {p['nome']} ativo até {_data(s['ativo_ate'])}.\n"
-                f"Restam {s['restantes']} vídeos este mês.")
+                f"Restam {s['restantes']} vídeos no seu plano.")
     if s["motivo"] == "limite":
         e = EXTRAS["extra10"]
-        return (f"Você usou os {s['limite']} vídeos do mês. Para continuar:\n"
+        return (f"Você usou os {s['limite']} vídeos do seu plano. Para continuar antes de renovar:\n"
                 f"• *extra*: {e['nome']} por {_reais(e['preco'])}\n"
-                f"• *assinar pro*: plano Pro com {PLANOS['pro']['videos_mes']} vídeos por mês")
+                f"• *assinar pro*: plano Pro com {PLANOS['pro']['videos_mes']} vídeos por 30 dias")
     if s["motivo"] == "teste":
         return f"Você tem {s['restantes']} vídeo(s) grátis para testar. É só mandar!"
     if s["motivo"] == "vencido":
@@ -79,7 +79,8 @@ def texto_assinar(telefone, plano=PLANO_PADRAO):
                         for k, v in PLANOS.items() if k != plano)
     return (f"Plano *{p['nome']}*: {_reais(p['preco'])} por 30 dias, até {p['videos_mes']} vídeos.\n"
             f"Pague por Pix ou cartão neste link:\n{link}\n\n"
-            f"Assim que o pagamento cair, eu te aviso aqui. Outros planos: {outros}")
+            f"Assim que o pagamento cair, eu te aviso aqui. Outros planos: {outros}\n\n"
+            f"Sem renovação automática. Ao pagar, você concorda com os termos: {config.URL_PUBLICA}/termos")
 
 
 def texto_extra(telefone):
@@ -132,7 +133,7 @@ def _admin(corpo):
     if cmd == "/resumo":
         e = db.estatisticas()
         return (f"Clientes: {e['clientes']} ({e['ativos']} ativos)\nReceita no mês: {_reais(e['receita_mes'])}\n"
-                f"Vídeos no mês: {e['videos_mes']}\nNa fila agora: {e['na_fila']}\nErros em 7 dias: {e['erros_7d']}")
+                f"Vídeos editados no mês: {e['videos_mes']}\nNa fila agora: {e['na_fila']}\nErros em 7 dias: {e['erros_7d']}")
     return ("Comandos: /ativar NUMERO [basico|pro] · /desativar NUMERO · /apagar NUMERO (exclusão LGPD) · "
             "/clientes · /resumo")
 
@@ -255,6 +256,14 @@ def receber(msg, nome=None):
         wa.texto(tel, "Recebi seu pedido para apagar seus dados. Vamos fazer a exclusão em até 15 dias e te "
                       "confirmar por aqui. Os registros de pagamento ficam guardados só pelo prazo que a lei exige.")
         avisar_admins(f"Pedido de exclusão de dados (LGPD) de {tel}. Para apagar: /apagar {tel}")
+    elif baixo in ("termos", "termos de uso", "regras", "reembolso", "cancelar", "cancelamento"):
+        wa.texto(tel, f"Nossos termos de uso: {config.URL_PUBLICA}/termos\n"
+                      "Resumo: sem renovação automática (para cancelar, basta não pagar de novo) e reembolso integral "
+                      "em até 7 dias da compra. Para pedir reembolso, escreva aqui *quero reembolso*.")
+    elif "reembolso" in baixo or "estorno" in baixo or "dinheiro de volta" in baixo:
+        wa.texto(tel, "Recebi seu pedido de reembolso. Vamos analisar e responder por aqui em até 2 dias úteis.")
+        avisar_admins(f"Pedido de reembolso de {tel}. Se for em até 7 dias da compra, estorne no Mercado Pago e "
+                      f"mande /desativar {tel}")
     elif "privacidade" in baixo or baixo in ("meus dados", "dados"):
         wa.texto(tel, f"Nossa política de privacidade: {config.URL_PUBLICA}/privacidade\n"
                       "Para pedir uma cópia ou a exclusão dos seus dados, mande *apagar meus dados* ou escreva para "
@@ -324,7 +333,7 @@ def _rodape(tel):
     if s["motivo"] == "teste":
         saldo = f"Restam {s['restantes']} vídeo(s) grátis."
     elif s["pode"]:
-        saldo = f"Restam {s['restantes']} vídeos este mês."
+        saldo = f"Restam {s['restantes']} vídeos no seu plano."
     else:
         saldo = texto_situacao(tel)
     return (saldo + "\nAlguma palavra errada na legenda? Mande, por exemplo, *corrigir Goku por gloss* "

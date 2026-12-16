@@ -1,0 +1,127 @@
+"""Termos de uso públicos em /termos. Os números vêm de planos.py, para o texto nunca ficar diferente do sistema."""
+from flask import Blueprint, render_template_string
+
+from . import config
+from .bot import DURACAO_MAX
+from .planos import EXTRAS, HORAS_PARA_CORRIGIR, PLANOS, TESTE_GRATIS_VIDEOS
+
+termos = Blueprint("termos", __name__)
+
+
+def _reais(v):
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+PAGINA = """<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Termos de Uso · {{ c.NOME_SERVICO }}</title>
+<style>
+ body{margin:0;font:16px/1.6 system-ui,-apple-system,sans-serif;background:#fff;color:#1d1d1f}
+ main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
+ h1{font-size:28px;line-height:1.2;margin:0 0 6px} h2{font-size:19px;margin:32px 0 8px}
+ .data{color:#6b6b70;margin:0 0 24px}
+ .resumo{background:#f6f5f2;border:1px solid #e4e2dc;border-radius:12px;padding:16px 18px}
+ .resumo ul{margin:6px 0 0;padding-left:20px}
+ table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
+ th,td{border:1px solid #e4e2dc;padding:8px 10px;text-align:left;vertical-align:top}
+ th{background:#f6f5f2} .tabela{overflow-x:auto}
+ a{color:#d9480f}
+</style></head><body><main>
+<h1>Termos de Uso</h1>
+<p class="data">{{ c.NOME_SERVICO }} · Última atualização: {{ c.POLITICA_ATUALIZADA_EM }}</p>
+
+<div class="resumo"><strong>Resumo</strong>
+<ul>
+ <li>Você manda um vídeo pelo WhatsApp e recebe de volta a versão editada automaticamente.</li>
+ <li>Os {{ gratis }} primeiros vídeos são grátis. Depois, cada pagamento libera os vídeos do plano por 30 dias.</li>
+ <li><strong>Não há renovação automática nem fidelidade.</strong> Se não pagar de novo, o plano simplesmente acaba.</li>
+ <li>Arrependeu-se? Em até 7 dias da compra, devolvemos o valor integral.</li>
+ <li>Os vídeos continuam sendo seus. Você é responsável pelo que manda.</li>
+</ul></div>
+
+<h2>1. Quem oferece o serviço</h2>
+<p>O {{ c.NOME_SERVICO }} é oferecido por {{ c.RESPONSAVEL }}, inscrito(a) sob o nº {{ c.DOCUMENTO }}.
+Contato: <strong>{{ c.EMAIL_CONTATO }}</strong> ou pelo próprio WhatsApp do serviço. Ao mandar um vídeo ou pagar um plano,
+você concorda com estes termos e com a <a href="privacidade">Política de Privacidade</a>.</p>
+
+<h2>2. O que o serviço faz</h2>
+<p>Edição automática de vídeos enviados pelo WhatsApp: corte de pausas e de vícios de linguagem, legenda gerada a partir da
+fala, texto de gancho e versões em formatos para redes sociais (9:16, 4:5, 1:1 e 16:9). Por {{ horas }} horas depois da
+entrega, você pode pedir correções de palavras na legenda e refazer o vídeo com outras preferências, sem custo.</p>
+<p>Cada vídeo pode ter até {{ duracao }} minutos. A edição é feita por computador, sem revisão humana, e normalmente leva
+alguns minutos. Esse prazo pode aumentar quando há muitos pedidos.</p>
+
+<h2>3. Planos e preços</h2>
+<div class="tabela"><table>
+<tr><th>Produto</th><th>Preço</th><th>O que inclui</th></tr>
+<tr><td>Teste grátis</td><td>R$ 0</td><td>{{ gratis }} vídeos, uma vez por número de WhatsApp</td></tr>
+{% for p in planos %}<tr><td>Plano {{ p.nome }}</td><td>{{ p.preco }}</td><td>Até {{ p.videos }} vídeos em 30 dias</td></tr>{% endfor %}
+{% for e in extras %}<tr><td>Pacote {{ e.nome }}</td><td>{{ e.preco }}</td><td>{{ e.videos }} vídeos a mais, para quem já tem plano ativo</td></tr>{% endfor %}
+</table></div>
+<ul>
+ <li>O plano começa quando o pagamento é confirmado e vale por 30 dias. Cada pagamento libera de novo todos os vídeos do plano.
+     Se você renovar antes de vencer, os 30 dias novos são somados ao fim do período atual.</li>
+ <li>Vídeos não usados dentro do período do plano não passam para o próximo.</li>
+ <li>Os vídeos do pacote extra só podem ser usados enquanto houver um plano ativo e continuam valendo nas renovações seguintes.</li>
+ <li>Correções de legenda e "refazer" não descontam vídeos. Vídeos que falharem na edição também não são descontados.</li>
+ <li>O pagamento é feito por Pix ou cartão pelo Mercado Pago. <strong>Não há renovação nem cobrança automática</strong>:
+     avisamos pelo WhatsApp quando o plano estiver perto de vencer.</li>
+ <li>Podemos mudar os preços. A mudança vale só para pagamentos feitos depois dela e é avisada com pelo menos 30 dias de
+     antecedência para quem tem plano ativo.</li>
+</ul>
+
+<h2>4. Cancelamento e reembolso</h2>
+<ul>
+ <li><strong>Direito de arrependimento:</strong> em até 7 dias da confirmação do pagamento, você pode desistir e receber o valor
+     integral de volta, mesmo que já tenha usado o serviço (art. 49 do Código de Defesa do Consumidor). Basta pedir pelo
+     WhatsApp do serviço ou por e-mail. O reembolso é feito pelo mesmo meio de pagamento, pelo Mercado Pago.</li>
+ <li>Como não há renovação automática, para "cancelar" basta não pagar de novo.</li>
+</ul>
+
+<h2>5. Seus vídeos e seus direitos</h2>
+<ul>
+ <li>Os vídeos que você manda e os vídeos editados continuam sendo seus. Você pode usá-los como quiser, inclusive
+     comercialmente.</li>
+ <li>Você nos autoriza a processar os vídeos apenas para prestar o serviço, pelos prazos da Política de Privacidade.
+     Não publicamos seus vídeos nem os usamos em propaganda sem a sua autorização por escrito.</li>
+</ul>
+
+<h2>6. O que não é permitido</h2>
+<p>Você não pode mandar vídeos que:</p>
+<ul>
+ <li>tenham conteúdo ilegal, de nudez ou sexual envolvendo menores, ou de violência real contra pessoas ou animais;</li>
+ <li>mostrem ou exponham outras pessoas sem a autorização delas;</li>
+ <li>tenham discurso de ódio, discriminação, ameaça ou assédio;</li>
+ <li>violem direitos autorais ou de imagem de terceiros, por exemplo músicas, filmes ou marcas que você não tem direito de usar;</li>
+ <li>sejam usados para enganar pessoas, se passar por outra pessoa ou aplicar golpes.</li>
+</ul>
+<p>Também não é permitido tentar sobrecarregar ou burlar o sistema, nem revender ou compartilhar o plano com outras
+pessoas. Se houver violação, podemos recusar o vídeo e suspender o acesso. Em casos graves, o acesso pode ser encerrado sem
+reembolso do período restante e, quando a lei exigir, comunicado às autoridades.</p>
+
+<h2>7. Limitações do serviço</h2>
+<ul>
+ <li>A transcrição e os cortes são automáticos e podem ter erros, por exemplo palavras trocadas na legenda ou cortes no lugar
+     errado. Confira o vídeo antes de publicar. Para erros de legenda, use a correção gratuita.</li>
+ <li>O serviço depende do WhatsApp (Meta), do Mercado Pago e da hospedagem. Instabilidades desses serviços podem atrasar ou
+     impedir a entrega, e não temos controle sobre elas.</li>
+ <li>Não garantimos resultado de alcance, curtidas ou vendas com os vídeos editados.</li>
+ <li>Respondemos pelos danos causados por falha do serviço nos termos do Código de Defesa do Consumidor.</li>
+</ul>
+
+<h2>8. Mudanças nestes termos</h2>
+<p>Podemos atualizar estes termos. A data da última atualização fica no topo da página. Mudanças relevantes são avisadas
+pelo WhatsApp e valem para pagamentos feitos depois do aviso.</p>
+
+<h2>9. Lei e foro</h2>
+<p>Estes termos seguem as leis brasileiras, inclusive o Código de Defesa do Consumidor. Eventuais disputas podem ser levadas
+ao foro do seu domicílio.</p>
+</main></body></html>"""
+
+
+@termos.get("/termos")
+def pagina():
+    planos = [{"nome": p["nome"], "preco": _reais(p["preco"]), "videos": p["videos_mes"]} for p in PLANOS.values()]
+    extras = [{"nome": e["nome"], "preco": _reais(e["preco"]), "videos": e["videos"]} for e in EXTRAS.values()]
+    return render_template_string(PAGINA, c=config, planos=planos, extras=extras, gratis=TESTE_GRATIS_VIDEOS,
+                                  horas=HORAS_PARA_CORRIGIR, duracao=DURACAO_MAX // 60)

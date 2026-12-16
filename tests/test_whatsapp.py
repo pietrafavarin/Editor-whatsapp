@@ -85,8 +85,7 @@ def test_limite_e_pacote_extra(ambiente):
     db.cliente(TEL)
     db.ativar(TEL, "basico", "m1", 49)
     with db._con() as c:
-        c.execute("UPDATE clientes SET mes_ref=?, videos_mes=? WHERE telefone=?",
-                  (datetime.now().strftime("%Y-%m"), PLANOS["basico"]["videos_mes"], TEL))
+        c.execute("UPDATE clientes SET videos_mes=? WHERE telefone=?", (PLANOS["basico"]["videos_mes"], TEL))
     mandar_video(ambiente=ambiente)
     assert "extra" in ultima_texto()
     assert pagamentos.confirmar({"id": "e1", "status": "approved", "ref": f"{TEL}|extra10|z", "valor": 29.0})
@@ -272,3 +271,26 @@ def test_pagina_de_privacidade(ambiente):
     assert "24 horas" in html
     bot.receber(msg("text", body="privacidade"))
     assert "/privacidade" in ultima_texto()
+
+
+def test_cada_pagamento_libera_os_videos_de_novo(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "basico", "a1", 49)
+    for _ in range(3):
+        db.registrar_uso(TEL)
+    assert db.situacao(TEL)["restantes"] == PLANOS["basico"]["videos_mes"] - 3
+    db.ativar(TEL, "basico", "a2", 49)  # renovação
+    assert db.situacao(TEL)["restantes"] == PLANOS["basico"]["videos_mes"]
+
+
+def test_termos_e_reembolso(ambiente):
+    from whatsapp.servidor import app
+    html = app.test_client().get("/termos").data.decode()
+    assert "Termos de Uso" in html and "R$ 49,00" in html and "7 dias" in html and "renovação automática" in html
+    bot.receber(msg("text", body="assinar"))
+    assert "/termos" in ultima_texto()
+    bot.receber(msg("text", body="termos"))
+    assert "reembolso integral" in ultima_texto()
+    bot.receber(msg("text", body="quero reembolso"))
+    assert any(r["para"] == TEL and "pedido de reembolso" in r.get("texto", "") for r in respostas())
+    assert any(r["para"] == "5511900000001" and "reembolso" in r.get("texto", "") for r in respostas())

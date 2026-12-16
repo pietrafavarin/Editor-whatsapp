@@ -24,7 +24,8 @@ PAGINA = """<!DOCTYPE html>
  .tabela{overflow-x:auto}
 </style></head><body><main>
 <h1>Política de Privacidade</h1>
-<p class="data">{{ c.NOME_SERVICO }} · Última atualização: {{ c.POLITICA_ATUALIZADA_EM }}</p>
+<p class="data">{{ c.NOME_SERVICO }} · Última atualização: {{ c.POLITICA_ATUALIZADA_EM }} ·
+<a href="termos" style="color:#d9480f">Termos de Uso</a></p>
 
 <div class="resumo"><strong>Resumo</strong>
 <ul>
