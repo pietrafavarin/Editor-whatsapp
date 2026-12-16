@@ -18,11 +18,10 @@ de linguagem, com legenda animada e, se pedir, em todos os formatos.
 | `posição direita` (esquerda, centro, direita) | Ajusta o corte vertical para quem não grava centralizado |
 | `refazer` | Refaz o último vídeo com as preferências novas. Não gasta vídeo |
 | `plano` | Até quando a assinatura vale e quantos vídeos restam |
-| `assinar` | Lista os planos (mensal e anual) |
-| `assinar pro anual` (ou `basico mensal`, etc.) | Link da assinatura no cartão e link do Pix |
-| um e-mail, ex. `maria@gmail.com` | Guarda o e-mail e manda o link da assinatura no cartão |
+| `assinar` | Pergunta uma coisa por vez: **cartão ou Pix?**, depois **mensal ou anual?**, e manda o link. No cartão, pede o e-mail na primeira vez. Dá para responder com a palavra ou com 1 e 2 |
+| `assinar pro pix anual` | Atalho: tudo de uma vez, vai direto para o link |
 | `cancelar` | Cancela a renovação no cartão. O cliente continua usando até o fim do período pago |
-| `extra` | Link do pacote de +10 vídeos, para quem passou do limite do mês |
+| `extra` | Link do pacote de +10 vídeos. Só é oferecido quando os vídeos do plano acabam |
 
 Correções e "refazer" funcionam por 24 horas depois da entrega. Depois disso, o vídeo é apagado do servidor.
 
@@ -49,6 +48,8 @@ recomeça a cada 30 dias.
   - **Pix (pagamento único):** libera 30 ou 365 dias, sem renovação. O robô lembra perto do vencimento.
 - Os links levam o número junto. Quando o Mercado Pago confirma, o robô ativa o plano e avisa o cliente.
   Pagando antes de vencer, os dias se somam.
+- O plano Pro não aparece na hora de assinar, para não confundir. Ele é oferecido, junto com o pacote extra, quando
+  a pessoa usa todos os vídeos do Básico.
 - Quem assina outro plano no cartão tem a assinatura antiga cancelada automaticamente, para não pagar duas.
 - Quem tem renovação no cartão não recebe lembrete de vencimento.
 - Sem assinatura ativa ou depois do limite, o robô não edita e manda o link.

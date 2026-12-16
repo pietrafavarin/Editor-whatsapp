@@ -48,7 +48,7 @@ def test_teste_gratis_e_bloqueio(ambiente):
     assert sum(r["tipo"] == "video" for r in respostas()) == TESTE_GRATIS_VIDEOS
     mandar_video(ambiente=ambiente)
     assert sum(r["tipo"] == "video" for r in respostas()) == TESTE_GRATIS_VIDEOS  # não editou o 3º
-    assert "assinar pro anual" in ultima_texto()  # mostra os planos
+    assert "Como você prefere pagar?" in ultima_texto()
 
 
 def test_pagamento_ativa_e_conta_uso(ambiente):
@@ -169,7 +169,7 @@ def test_lembretes_dentro_e_fora_da_janela(ambiente):
     db.ativar(TEL, "basico", "m1", 49, dias=1)
     db.mensagem_nova("x1", TEL)  # falou agora: janela aberta -> texto com link
     assert bot.enviar_lembretes() == 1
-    assert "vence" in ultima_texto() and "simular-pagamento" in ultima_texto()
+    assert "vence" in ultima_texto() and "cartão" in ultima_texto() and "pix" in ultima_texto()
     assert bot.enviar_lembretes() == 0  # não repete
     outro = "5511977776666"
     db.cliente(outro, "João")
@@ -287,7 +287,8 @@ def test_termos_e_reembolso(ambiente):
     from whatsapp.servidor import app
     html = app.test_client().get("/termos").data.decode()
     assert "Termos de Uso" in html and "R$ 49,00" in html and "7 dias" in html and "renovação automática" in html
-    bot.receber(msg("text", body="assinar"))
+    for passo in ("assinar", "pix", "mensal"):
+        bot.receber(msg("text", body=passo))
     assert "/termos" in ultima_texto()
     bot.receber(msg("text", body="termos"))
     assert "reembolso integral" in ultima_texto()
@@ -304,23 +305,49 @@ def _admin_msg(texto):
     bot.receber({"from": "5511900000001", "id": f"adm{n}", "type": "text", "text": {"body": texto}})
 
 
-def test_menu_de_planos_e_pix_anual(ambiente):
+def test_assinar_uma_pergunta_por_vez_pix_anual(ambiente):
     bot.receber(msg("text", body="assinar"))
-    menu = ultima_texto()
-    assert "R$ 49,00/mês" in menu and "R$ 490,00/ano" in menu and "R$ 990,00/ano" in menu
-    assert "assinar basico anual" in menu
-    bot.receber(msg("text", body="assinar pro anual"))
     t = ultima_texto()
-    assert "Pro anual" in t and "R$ 990,00" in t and "simular-pagamento" in t and "e-mail" in t
+    assert "Como você prefere pagar?" in t and "R$" not in t and "Pro" not in t  # sem excesso de opção
+    bot.receber(msg("text", body="2"))  # Pix
+    t = ultima_texto()
+    assert "Mensal ou anual?" in t and "R$ 49,00 por mês" in t and "R$ 490,00 por ano (2 meses grátis)" in t
+    bot.receber(msg("text", body="anual"))
+    t = ultima_texto()
+    assert "Básico anual" in t and "R$ 490,00" in t and "simular-pagamento" in t and "/termos" in t
+    assert db.cliente(TEL)["pendente"] is None
     ref = t.split("simular-pagamento?ref=")[1].split()[0]
-    assert ref.split("|")[1] == "pro-anual"
+    assert ref.split("|")[1] == "basico-anual"
     from whatsapp.servidor import app
     assert app.test_client().get(f"/simular-pagamento?ref={ref}").status_code == 200
     s = db.situacao(TEL)
-    assert s["plano"] == "pro" and s["ciclo"] == "anual" and not s["renova_automatico"]
+    assert s["plano"] == "basico" and s["ciclo"] == "anual" and not s["renova_automatico"]
     dias = (datetime.fromisoformat(s["ativo_ate"]) - datetime.now()).days
     assert 364 <= dias <= 365
-    assert "Pro anual" in [r for r in respostas() if r["tipo"] == "texto"][-1]["texto"]
+    assert "Básico anual" in ultima_texto()
+
+
+def test_atalhos_e_respostas_fora_de_hora(ambiente):
+    bot.receber(msg("text", body="2"))  # sem pergunta pendente: não é resposta
+    assert "Eu edito seus vídeos" in ultima_texto()
+    bot.receber(msg("text", body="assinar pro pix anual"))  # tudo de uma vez: link direto
+    assert "Pro anual" in ultima_texto() and "simular-pagamento" in ultima_texto()
+    bot.receber(msg("text", body="quero pagar no pix"))
+    assert "Mensal ou anual?" in ultima_texto()
+
+
+def test_extra_so_aparece_quando_acaba(ambiente):
+    db.cliente(TEL)
+    db.ativar(TEL, "pro-mensal", "p1", 99)
+    bot.receber(msg("text", body="extra"))
+    assert "ainda tem 60 vídeos" in ultima_texto() and "simular" not in ultima_texto()
+    with db._con() as c:
+        c.execute("UPDATE clientes SET videos_mes=60 WHERE telefone=?", (TEL,))
+    bot.receber(msg("text", body="plano"))
+    t = ultima_texto()
+    assert "*extra*" in t and "assinar pro" not in t  # já é Pro
+    bot.receber(msg("text", body="extra"))
+    assert "simular-pagamento" in ultima_texto()
 
 
 def test_valor_menor_que_o_anual_nao_ativa(ambiente):
@@ -354,8 +381,10 @@ def test_cota_do_mensal_nao_rola_sozinha(ambiente):
 
 def test_assinatura_no_cartao_pede_email_e_cancela(ambiente):
     from whatsapp.servidor import app
-    bot.receber(msg("text", body="assinar basico mensal"))
-    assert "e-mail" in ultima_texto() and db.cliente(TEL)["pendente"] == "basico-mensal"
+    bot.receber(msg("text", body="assinar"))
+    bot.receber(msg("text", body="cartão"))
+    bot.receber(msg("text", body="1"))  # mensal
+    assert "e-mail" in ultima_texto() and db.cliente(TEL)["pendente"] == "email:basico-mensal"
     bot.receber(msg("text", body="Maria@Exemplo.com"))
     t = ultima_texto()
     assert "simular-assinatura" in t and db.cliente(TEL)["email"] == "maria@exemplo.com"
@@ -376,7 +405,9 @@ def test_assinatura_no_cartao_pede_email_e_cancela(ambiente):
     assert db.situacao(TEL)["pode"]
     # próximo email já fica guardado: novo "assinar" gera link direto
     bot.receber(msg("text", body="assinar pro"))
-    assert "simular-assinatura" in ultima_texto()
+    bot.receber(msg("text", body="cartão"))
+    bot.receber(msg("text", body="anual"))
+    assert "simular-assinatura" in ultima_texto() and "Pro anual" in ultima_texto()
     # cancela
     bot.receber(msg("text", body="cancelar"))
     assert "Assinatura cancelada" in ultima_texto() and db.cliente(TEL)["assinatura_status"] == "cancelled"

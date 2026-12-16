@@ -48,7 +48,8 @@ def main(videos):
     enviar(p, "(mesma mensagem reenviada pela Meta: deve ser ignorada)")
     enviar(mensagem("video", id=videos[0]), "(vídeo 3: grátis acabou)")
     enviar(mensagem("text", body="assinar"), "assinar")
-    enviar(mensagem("text", body="assinar basico anual"), "assinar basico anual")
+    enviar(mensagem("text", body="cartão"), "cartão")
+    enviar(mensagem("text", body="anual"), "anual")
     enviar(mensagem("text", body="maria@exemplo.com"), "maria@exemplo.com")
     # cliente põe o cartão: o link simulado faz o papel do Mercado Pago
     with open(log, encoding="utf-8") as f:

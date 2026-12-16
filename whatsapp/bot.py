@@ -51,7 +51,7 @@ def texto_ajuda(nome=None):
             "• *refazer*: refaz o último vídeo com suas preferências novas (grátis)\n\n"
             "*Preferências:* *cor* amarelo/verde/rosa/branco · *letras* maiúsculas/normais · "
             "*posição* esquerda/centro/direita\n\n"
-            "*plano* mostra sua assinatura · *assinar* mostra os planos · *cancelar* cancela a renovação · "
+            "*plano* mostra sua assinatura · *assinar* para assinar · *cancelar* cancela a renovação · "
             "*termos* e *privacidade* mostram as regras e como cuidamos dos seus dados")
 
 
@@ -69,9 +69,11 @@ def texto_situacao(telefone):
     if s["motivo"] == "limite":
         e = EXTRAS["extra10"]
         cota = f" Eles renovam em {_data(s['cota_renova'])}." if s.get("cota_renova") else ""
-        return (f"Você usou os {s['limite']} vídeos do seu plano.{cota} Para continuar antes disso:\n"
-                f"• *extra*: {e['nome']} por {_reais(e['preco'])}\n"
-                f"• *assinar pro*: plano Pro com {PLANOS['pro']['videos_mes']} vídeos a cada 30 dias")
+        texto = (f"Você usou os {s['limite']} vídeos do seu plano.{cota} Para continuar antes disso:\n"
+                 f"• *extra*: mais {e['videos']} vídeos por {_reais(e['preco'])}")
+        if s["plano"] != "pro":
+            texto += f"\n• *assinar pro*: plano Pro, com {PLANOS['pro']['videos_mes']} vídeos a cada 30 dias"
+        return texto
     if s["motivo"] == "teste":
         return f"Você tem {s['restantes']} vídeo(s) grátis para testar. É só mandar!"
     if s["motivo"] == "vencido":
@@ -79,69 +81,117 @@ def texto_situacao(telefone):
     return "Seus vídeos grátis acabaram. Mande *assinar* para continuar."
 
 
-def texto_planos():
-    linhas = ["*Nossos planos* (vídeos renovam a cada 30 dias, também no anual):"]
-    for k, p in PLANOS.items():
-        pr = p["precos"]
-        linhas.append(f"• *{p['nome']}*, até {p['videos_mes']} vídeos: {_reais(pr['mensal'])}/mês "
-                      f"ou {_reais(pr['anual'])}/ano (economize {_reais(economia_anual(k))})")
-    linhas.append("\nResponda com o plano que quiser, por exemplo:")
-    linhas.append(" · ".join(f"*assinar {k} {c}*" for k in PLANOS for c in CICLOS))
-    linhas.append("\nNo cartão renova sozinho e você cancela quando quiser. No Pix é pagamento único.\n"
-                  f"Termos: {config.URL_PUBLICA}/termos")
-    return "\n".join(linhas)
+# ------------------------------------------------ assinar, uma pergunta por vez: forma de pagamento -> mensal/anual
+# O que falta perguntar fica em clientes.pendente: "forma:PLANO", "ciclo:PLANO:FORMA" ou "email:CODIGO".
 
-
-def _link_cartao(telefone, cod):
+def _plano_atual(telefone):
     cl = db.cliente(telefone)
-    if not cl["email"]:
-        db.marcar_pendente(telefone, cod)
-        return "me mande seu *e-mail* (o mesmo da sua conta do Mercado Pago) que eu gero o link na hora."
-    try:
-        return pagamentos.criar_assinatura(telefone, cod, cl["email"])
-    except Exception as e:  # noqa: BLE001
-        print("Falha ao criar assinatura:", e)
-        db.marcar_pendente(telefone, cod)
-        return (f"não consegui gerar o link com o e-mail {cl['email']}. Confira e me mande o e-mail de novo, "
-                "por favor.")
+    return cl["plano"] if cl["plano"] in PLANOS else PLANO_PADRAO
 
 
-def texto_assinar(telefone, cod=None):
-    cod = cod or codigo()
+def _ler_forma(baixo):
+    if re.search(r"\b(cart[aã]o|cr[eé]dito)\b", baixo):
+        return "cartao"
+    if re.search(r"\bpix\b", baixo):
+        return "pix"
+    return None
+
+
+def _ler_ciclo(baixo):
+    if re.search(r"\b(anual|ano|anuais)\b", baixo):
+        return "anual"
+    if re.search(r"\b(mensal|m[eê]s|mensais)\b", baixo):
+        return "mensal"
+    return None
+
+
+def pergunta_forma(telefone, plano=None):
+    db.marcar_pendente(telefone, f"forma:{plano or _plano_atual(telefone)}")
+    return ("Como você prefere pagar?\n\n"
+            "1️⃣ *Cartão*: renova sozinho e você cancela quando quiser\n"
+            "2️⃣ *Pix*: pagamento único, sem renovação\n\n"
+            "Responda *cartão* ou *pix*.")
+
+
+def _pergunta_ciclo(telefone, plano, forma):
+    db.marcar_pendente(telefone, f"ciclo:{plano}:{forma}")
+    p = PLANOS[plano]
+    mensal, anual = p["precos"]["mensal"], p["precos"]["anual"]
+    meses = economia_anual(plano) / mensal
+    brinde = f"{meses:.0f} meses grátis" if meses == int(meses) and meses >= 1 else \
+        f"economia de {_reais(economia_anual(plano))}"
+    return (f"Mensal ou anual?\n\n"
+            f"1️⃣ *Mensal*: {_reais(mensal)} por mês\n"
+            f"2️⃣ *Anual*: {_reais(anual)} por ano ({brinde})\n\n"
+            f"Os dois têm até {p['videos_mes']} vídeos a cada 30 dias. Responda *mensal* ou *anual*.")
+
+
+def _link_final(telefone, cod, forma):
     plano, ciclo = separar(cod)
     p = PLANOS[plano]
     preco_ = p["precos"][ciclo]
-    if ciclo == "anual":
-        cabeca = (f"Plano *{p['nome']} anual*: {_reais(preco_)} por ano (economia de "
-                  f"{_reais(economia_anual(plano))}), até {p['videos_mes']} vídeos a cada 30 dias.")
-        pix = "vale 1 ano"
-    else:
-        cabeca = f"Plano *{p['nome']} mensal*: {_reais(preco_)} por mês, até {p['videos_mes']} vídeos a cada 30 dias."
-        pix = "vale 30 dias"
-    return (f"{cabeca}\n\n"
-            f"💳 *Cartão* (renova sozinho, cancela quando quiser): {_link_cartao(telefone, cod)}\n\n"
-            f"⚡ *Pix* (pagamento único, {pix}, sem renovação): {pagamentos.link_pagamento(telefone, cod)}\n\n"
-            f"Assim que o pagamento cair, eu te aviso aqui. Ver todos os planos: *assinar*\n"
-            f"Ao pagar, você concorda com os termos: {config.URL_PUBLICA}/termos")
+    termos = f"Ao pagar, você concorda com os termos: {config.URL_PUBLICA}/termos"
+    if forma == "pix":
+        db.marcar_pendente(telefone, None)
+        return (f"Plano *{nome(cod)}* no Pix: {_reais(preco_)}, vale {'1 ano' if ciclo == 'anual' else '30 dias'}.\n"
+                f"Pague neste link:\n{pagamentos.link_pagamento(telefone, cod)}\n\n"
+                f"Assim que o pagamento cair, eu te aviso aqui.\n{termos}")
+    cl = db.cliente(telefone)
+    if not cl["email"]:
+        db.marcar_pendente(telefone, f"email:{cod}")
+        return "Qual é o seu *e-mail*? Use o mesmo da sua conta do Mercado Pago."
+    try:
+        link = pagamentos.criar_assinatura(telefone, cod, cl["email"])
+    except Exception as e:  # noqa: BLE001
+        print("Falha ao criar assinatura:", e)
+        db.marcar_pendente(telefone, f"email:{cod}")
+        return (f"Não consegui gerar o link com o e-mail {cl['email']}. Confira se é o mesmo da sua conta do "
+                "Mercado Pago e me mande de novo, por favor.")
+    db.marcar_pendente(telefone, None)
+    por = "ano" if ciclo == "anual" else "mês"
+    return (f"Plano *{nome(cod)}* no cartão: {_reais(preco_)} por {por}.\n"
+            f"Coloque o cartão neste link:\n{link}\n\n"
+            f"Renova sozinho e você cancela quando quiser, é só mandar *cancelar* aqui.\n{termos}")
+
+
+def avancar_assinatura(telefone, plano=None, forma=None, ciclo=None):
+    """Pergunta o que falta (forma de pagamento, depois mensal/anual) ou manda o link."""
+    plano = plano or _plano_atual(telefone)
+    if not forma:
+        return pergunta_forma(telefone, plano)
+    if not ciclo:
+        return _pergunta_ciclo(telefone, plano, forma)
+    return _link_final(telefone, codigo(plano, ciclo), forma)
 
 
 def _oferta(telefone):
-    """Link do mesmo plano que o cliente já tinha; para quem nunca assinou, a lista de planos."""
-    cl = db.cliente(telefone)
-    if cl["plano"]:
-        return texto_assinar(telefone, codigo(cl["plano"], cl["ciclo"] or CICLO_PADRAO))
-    return texto_planos()
+    return pergunta_forma(telefone)
 
 
-def ler_plano(baixo):
-    """'assinar pro anual' -> 'pro-anual'. None quando não diz plano nem ciclo (aí mostramos a lista)."""
-    palavras = re.findall(r"\w+", baixo.replace("á", "a"))
-    plano = next((k for k in PLANOS if k in palavras), None)
-    ciclo = ("anual" if {"anual", "ano", "anuais"} & set(palavras) else
-             "mensal" if {"mensal", "mes", "mês", "mensais"} & set(palavras) else None)
-    if not plano and not ciclo:
+def responder_etapa(tel, baixo):
+    """Resposta a uma pergunta da assinatura. Devolve o texto, ou None se a mensagem não for resposta."""
+    pend = db.cliente(tel)["pendente"] or ""
+    if pend.startswith("forma:"):
+        forma = _ler_forma(baixo) or {"1": "cartao", "2": "pix"}.get(baixo)
+        if forma:
+            return avancar_assinatura(tel, pend.split(":")[1], forma, _ler_ciclo(baixo))
+    elif pend.startswith("ciclo:"):
+        ciclo = _ler_ciclo(baixo) or {"1": "mensal", "2": "anual"}.get(baixo)
+        if ciclo:
+            _, plano, forma = pend.split(":")
+            return avancar_assinatura(tel, plano, _ler_forma(baixo) or forma, ciclo)
+    return None
+
+
+def pedido_assinatura(tel, baixo):
+    """'assinar', 'assinar pro', 'quero pix anual', 'cartão'... Devolve o texto, ou None se não for pedido."""
+    if not (re.match(r"^(assinar|assinatura|planos|pre[cç]os?|renovar|quero assinar)\b", baixo)
+            or _ler_forma(baixo) or re.fullmatch(r"(plano )?(mensal|anual)", baixo)):
         return None
-    return codigo(plano or PLANO_PADRAO, ciclo or CICLO_PADRAO)
+    if baixo in ("assinatura",):
+        return None
+    plano = next((k for k in PLANOS if re.search(rf"\b{k}\b", baixo.replace("á", "a"))), None)
+    return avancar_assinatura(tel, plano, _ler_forma(baixo), _ler_ciclo(baixo))
 
 
 EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
@@ -149,20 +199,10 @@ EMAIL = re.compile(r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$")
 
 def _receber_email(tel, email):
     db.salvar_email(tel, email)
-    cl = db.cliente(tel)
-    if not cl["pendente"]:
+    pend = db.cliente(tel)["pendente"] or ""
+    if not pend.startswith("email:"):
         return f"Anotei seu e-mail: {email}. Mande *assinar* quando quiser assinar."
-    cod = cl["pendente"]
-    db.marcar_pendente(tel, None)
-    try:
-        link = pagamentos.criar_assinatura(tel, cod, email)
-    except Exception as e:  # noqa: BLE001
-        print("Falha ao criar assinatura:", e)
-        db.marcar_pendente(tel, cod)
-        return ("Não consegui gerar o link com esse e-mail. Confira se é o mesmo da sua conta do Mercado Pago e "
-                "mande de novo, por favor.")
-    return (f"Obrigado! Aqui está o link da assinatura do plano *{nome(cod)}* no cartão:\n{link}\n\n"
-            "Ela renova sozinha e você pode cancelar quando quiser, é só mandar *cancelar* aqui.")
+    return _link_final(tel, pend.split(":", 1)[1], "cartao")
 
 
 def cancelar_renovacao(tel):
@@ -189,7 +229,10 @@ def cancelar_renovacao(tel):
 
 def texto_extra(telefone):
     s = db.situacao(telefone)
-    if s["motivo"] not in ("ativo", "limite"):
+    if s["motivo"] == "ativo":
+        return (f"Você ainda tem {s['restantes']} vídeos no seu plano. 🙂 O pacote extra fica disponível quando "
+                "eles acabarem.")
+    if s["motivo"] != "limite":
         return "O pacote extra é para quem já tem assinatura ativa. Mande *assinar* para começar."
     e = EXTRAS["extra10"]
     return (f"Pacote *{e['nome']}* por {_reais(e['preco'])}. Os vídeos extras valem enquanto sua "
@@ -370,9 +413,12 @@ def receber(msg, nome=None):
     if midia:
         s = db.situacao(tel)
         if not s["pode"]:
-            texto = texto_situacao(tel)
-            if s["motivo"] != "limite":
-                texto += "\n\n" + _oferta(tel)
+            if s["motivo"] == "limite":
+                texto = texto_situacao(tel)
+            elif s["motivo"] == "vencido":
+                texto = f"Sua assinatura venceu em {_data(s['ativo_ate'])}. Para voltar:\n\n" + _oferta(tel)
+            else:
+                texto = "Seus vídeos grátis acabaram. Para continuar, é só assinar. 🙂\n\n" + _oferta(tel)
             wa.texto(tel, texto)
             return
         if db.na_fila(tel) >= MAX_NA_FILA_POR_CLIENTE:
@@ -413,10 +459,8 @@ def receber(msg, nome=None):
                       f"{config.EMAIL_CONTATO}.")
     elif EMAIL.match(corpo):
         wa.texto(tel, _receber_email(tel, corpo.lower()))
-    elif re.match(r"^(assinar|assinatura|planos?|pre[cç]os?|renovar)\b", baixo) and baixo not in (
-            "plano", "assinatura"):
-        cod = ler_plano(baixo)
-        wa.texto(tel, texto_assinar(tel, cod) if cod else texto_planos())
+    elif (resp := responder_etapa(tel, baixo) or pedido_assinatura(tel, baixo)) is not None:
+        wa.texto(tel, resp)
     elif baixo in ("extra", "extras", "pacote", "comprar"):
         wa.texto(tel, texto_extra(tel))
     elif baixo in ("plano", "status", "assinatura", "saldo"):
