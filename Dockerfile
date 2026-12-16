@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
-# ffmpeg (edição) + fontes Inter (legendas)
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-inter fontconfig tzdata \
+# ffmpeg (edição); a fonte da legenda (Bricolage Grotesque) vem na pasta fontes/
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconfig tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -14,6 +14,8 @@ RUN python -c "from faster_whisper import WhisperModel; WhisperModel('small', de
 
 COPY editor ./editor
 COPY whatsapp ./whatsapp
+COPY fontes ./fontes
+COPY marca ./marca
 
 # banco de dados, backups e vídeos temporários ficam neste volume
 ENV DADOS_DIR=/dados PORT=8000 PYTHONUNBUFFERED=1

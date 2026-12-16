@@ -6,7 +6,8 @@ def _tempos(ass):
     def t(s):
         h, m, x = s.split(":")
         return int(h) * 3600 + int(m) * 60 + float(x)
-    ev = [l.split(",") for l in ass.splitlines() if l.startswith("Dialogue: 0")]
+    # cada momento da legenda tem uma caixinha (camada 0) atrás da palavra falada
+    ev = [l.split(",") for l in ass.splitlines() if l.startswith("Dialogue: 0") and ",Caixa," in l]
     return [(t(e[1]), t(e[2])) for e in ev]
 
 

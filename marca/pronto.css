@@ -1,0 +1,12 @@
+/* Pronto — estilo base das páginas (cores e fontes da identidade visual) */
+@font-face{font-family:"Bricolage Grotesque";src:url("/marca/fontes/BricolageGrotesque-Variable.woff2") format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Figtree";src:url("/marca/fontes/Figtree-Variable.woff2") format("woff2");font-weight:300 900;font-display:swap}
+:root{--papel:#fbf7ee;--papel-alto:#fff;--linha:#e6dfcf;--tinta:#17140f;--tinta-suave:#5e574c;
+ --amarelo:#ffd23f;--amarelo-claro:#fff1bf;--rosa:#ff4d7e;--verde:#187a42;--alerta:#b8430c}
+body{margin:0;font-family:Figtree,system-ui,-apple-system,sans-serif;background:var(--papel);color:var(--tinta)}
+h1,h2,h3,.card b{font-family:"Bricolage Grotesque",Figtree,system-ui,sans-serif;font-weight:800;letter-spacing:-.01em}
+a{color:var(--tinta);text-decoration-color:var(--amarelo);text-decoration-thickness:3px;text-underline-offset:3px}
+a:hover{background:var(--amarelo-claro)}
+.topo{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 28px}
+.topo img{height:34px;width:auto;display:block}
+:focus-visible{outline:3px solid var(--tinta);outline-offset:2px}

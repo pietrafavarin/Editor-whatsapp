@@ -39,7 +39,7 @@ def _reais(v):
 
 def texto_ajuda(nome=None):
     oi = f"Oi{', ' + nome.split()[0] if nome else ''}! 👋"
-    return (f"{oi} Eu edito seus vídeos para Reels, TikTok e Shorts.\n\n"
+    return (f"{oi} Aqui é o *Pronto*. Eu edito seus vídeos para Reels, TikTok e Shorts.\n\n"
             "*Como usar:* me mande o vídeo gravado (até 3 minutos). Em poucos minutos eu devolvo "
             "sem as pausas, sem os \"é, tipo, né\" e com legenda animada.\n\n"
             "*Junto com o vídeo você pode escrever:*\n"
@@ -49,7 +49,7 @@ def texto_ajuda(nome=None):
             "*Depois que receber:*\n"
             "• *corrigir Goku por gloss*: arruma uma palavra da legenda (grátis)\n"
             "• *refazer*: refaz o último vídeo com suas preferências novas (grátis)\n\n"
-            "*Preferências:* *cor* amarelo/verde/rosa/branco · *letras* maiúsculas/normais · "
+            "*Preferências:* *cor* da caixinha da legenda amarelo/verde/rosa/branco · *letras* maiúsculas/normais · "
             "*posição* esquerda/centro/direita\n\n"
             "*plano* mostra sua assinatura · *assinar* para assinar · *cancelar* cancela a renovação · "
             "*termos* e *privacidade* mostram as regras e como cuidamos dos seus dados")

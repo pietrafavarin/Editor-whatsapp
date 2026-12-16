@@ -2,6 +2,7 @@
 from flask import Blueprint, render_template_string
 
 from . import config
+from .marca import CABECA, TOPO
 from .bot import DURACAO_MAX
 from .planos import DIAS_COTA, EXTRAS, HORAS_PARA_CORRIGIR, PLANOS, TESTE_GRATIS_VIDEOS, economia_anual
 
@@ -15,18 +16,19 @@ def _reais(v):
 PAGINA = """<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Termos de Uso · {{ c.NOME_SERVICO }}</title>
+{{ cabeca|safe }}
 <style>
- body{margin:0;font:16px/1.6 system-ui,-apple-system,sans-serif;background:#fff;color:#1d1d1f}
+ body{font-size:16px;line-height:1.6}
  main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
- h1{font-size:28px;line-height:1.2;margin:0 0 6px} h2{font-size:19px;margin:32px 0 8px}
- .data{color:#6b6b70;margin:0 0 24px}
- .resumo{background:#f6f5f2;border:1px solid #e4e2dc;border-radius:12px;padding:16px 18px}
+ h1{font-size:34px;line-height:1.15;margin:0 0 6px} h2{font-size:19px;margin:32px 0 8px}
+ .data{color:var(--tinta-suave);margin:0 0 24px}
+ .resumo{background:var(--amarelo-claro);border:1px solid var(--linha);border-radius:12px;padding:16px 18px}
  .resumo ul{margin:6px 0 0;padding-left:20px}
  table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
- th,td{border:1px solid #e4e2dc;padding:8px 10px;text-align:left;vertical-align:top}
- th{background:#f6f5f2} .tabela{overflow-x:auto}
- a{color:#d9480f}
+ th,td{border:1px solid var(--linha);padding:8px 10px;text-align:left;vertical-align:top}
+ th{background:var(--papel)} td{background:var(--papel-alto)} .tabela{overflow-x:auto}
 </style></head><body><main>
+<div class="topo">{{ topo|safe }}</div>
 <h1>Termos de Uso</h1>
 <p class="data">{{ c.NOME_SERVICO }} · Última atualização: {{ c.POLITICA_ATUALIZADA_EM }}</p>
 
@@ -140,5 +142,5 @@ def pagina():
     planos = [{"nome": p["nome"], "mensal": _reais(p["precos"]["mensal"]), "anual": _reais(p["precos"]["anual"]),
                "economia": _reais(economia_anual(k)), "videos": p["videos_mes"]} for k, p in PLANOS.items()]
     extras = [{"nome": e["nome"], "preco": _reais(e["preco"]), "videos": e["videos"]} for e in EXTRAS.values()]
-    return render_template_string(PAGINA, c=config, planos=planos, extras=extras, gratis=TESTE_GRATIS_VIDEOS,
+    return render_template_string(PAGINA, cabeca=CABECA, topo=TOPO, c=config, planos=planos, extras=extras, gratis=TESTE_GRATIS_VIDEOS,
                                   horas=HORAS_PARA_CORRIGIR, duracao=DURACAO_MAX // 60, cota=DIAS_COTA)

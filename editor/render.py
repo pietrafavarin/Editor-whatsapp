@@ -10,7 +10,7 @@ FORMATOS = {
     "youtube":  {"nome": "YouTube / LinkedIn (16:9)",                 "w": 1920, "h": 1080},
 }
 
-FONTES_DIR = "/usr/share/fonts/opentype/inter"
+from .legendas import FONTES_DIR  # fonte da marca, dentro do projeto
 
 
 def _rodar(cmd, cwd=None):

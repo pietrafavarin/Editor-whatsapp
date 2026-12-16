@@ -21,7 +21,7 @@ URL_PUBLICA = os.environ.get("URL_PUBLICA", "http://localhost:8000")  # endereç
 # Administração: números que podem usar comandos de admin pelo WhatsApp
 ADMINS = {n.strip() for n in os.environ.get("ADMINS", "").split(",") if n.strip()}
 
-NOME_SERVICO = os.environ.get("NOME_SERVICO", "Editor")
+NOME_SERVICO = os.environ.get("NOME_SERVICO", "Pronto")
 
 # Painel web (/painel): usuário "admin" e esta senha. Sem senha, o painel fica desligado.
 PAINEL_SENHA = os.environ.get("PAINEL_SENHA", "")

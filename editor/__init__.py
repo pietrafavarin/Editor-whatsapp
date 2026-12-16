@@ -1,1 +1,1 @@
-"""Editor automático de vídeos para redes sociais (protótipo)."""
+"""Pronto: editor automático de vídeos para redes sociais."""

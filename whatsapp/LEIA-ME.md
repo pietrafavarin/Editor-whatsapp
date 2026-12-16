@@ -97,7 +97,7 @@ só com um modelo aprovado. No WhatsApp Manager, crie:
 - **Idioma:** Português (BR)
 - **Texto:**
   `Oi, {{1}}! Sua assinatura do {{2}} {{3}} em {{4}}. Para renovar, responda *assinar* aqui nesta conversa.`
-- **Exemplo das variáveis:** `Maria`, `Editor`, `vence`, `20/01`
+- **Exemplo das variáveis:** `Maria`, `Pronto`, `vence`, `20/01`
 
 Quando o cliente responde "assinar", a janela de 24h abre e o robô manda o link.
 
@@ -163,3 +163,9 @@ Em WhatsApp > Configuração > Webhook: URL `https://SEU-ENDERECO/webhook/whatsa
 - **Não testado aqui:** a conexão com a Meta e o Mercado Pago de verdade (incluindo as assinaturas no cartão), e a
   montagem da imagem Docker.
   Esta sessão não tem acesso a esses serviços. Todo o resto foi testado com simulação e com vídeos reais.
+
+## Marca (Pronto)
+
+- **Logo, símbolo e foto de perfil do WhatsApp:** pasta `marca/`. Use `marca/pronto-foto-perfil.png` como foto do número no WhatsApp Business.
+- **Fontes:** pasta `fontes/` (Bricolage Grotesque e Figtree, licença OFL, uso comercial liberado). A legenda dos vídeos usa a Bricolage; as páginas usam as duas, servidas pelo próprio robô (sem Google Fonts).
+- **Legenda:** a palavra falada aparece dentro de uma caixinha amarela (ou verde, rosa ou branca, se o cliente mandar *cor verde* etc.).

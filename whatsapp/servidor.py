@@ -21,12 +21,14 @@ from datetime import datetime
 from flask import Flask, abort, request
 
 from . import bot, config, db, pagamentos
+from .marca import CABECA, TOPO, marca
 from .painel import painel
 from .planos import preco
 from .privacidade import privacidade
 from .termos import termos
 
 app = Flask(__name__)
+app.register_blueprint(marca)
 app.register_blueprint(painel)
 app.register_blueprint(privacidade)
 app.register_blueprint(termos)
@@ -107,8 +109,9 @@ def mercadopago():
 @app.get("/obrigado")
 def obrigado():
     return ("<!DOCTYPE html><html lang='pt-BR'><meta charset='utf-8'><meta name='viewport' "
-            "content='width=device-width, initial-scale=1'><title>Obrigado!</title>"
-            "<body style='font:18px/1.5 system-ui;text-align:center;padding:48px 20px'>"
+            "content='width=device-width, initial-scale=1'><title>Obrigado!</title>" + CABECA +
+            "<body style='font-size:18px;line-height:1.5;text-align:center;padding:48px 20px'>"
+            + TOPO.replace("<img ", "<img style='margin:0 auto 32px;display:block;height:40px;width:auto' ") +
             "<h1>Obrigado! 🎉</h1><p>Assim que o Mercado Pago confirmar, você recebe a mensagem no WhatsApp.</p>"
             "<p>Pode fechar esta página e voltar para a conversa.</p></body></html>")
 

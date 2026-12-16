@@ -1,4 +1,6 @@
-# Editor automático para redes sociais (protótipo)
+# Pronto: editor automático de vídeos pelo WhatsApp
+
+> *Grave. Tá pronto.* Identidade visual (logo, cores e fontes) na pasta `marca/` e `fontes/`.
 
 Transforma um vídeo bruto (você falando para a câmera) em vídeos prontos para postar:
 

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, abort, redirect, render_template_string, request, send_file
 
+from .marca import CABECA, TOPO
 from . import config, db
 from .planos import CICLO_PADRAO, DIAS_TOLERANCIA, PLANOS, codigo, nome, preco, separar, todos_os_codigos
 
@@ -51,25 +52,26 @@ def _fmt_data(iso, com_hora=False):
 PAGINA = """<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel · {{ nome }}</title>
+{{ cabeca|safe }}
 <style>
- body{margin:0;font:15px/1.45 system-ui,sans-serif;background:#f6f5f2;color:#1d1d1f}
+ body{font-size:15px;line-height:1.45}
  main{max-width:1100px;margin:0 auto;padding:20px 14px 60px}
  h1{font-size:22px;margin:0 0 14px} h2{font-size:17px;margin:28px 0 10px}
  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
- .card{background:#fff;border:1px solid #e4e2dc;border-radius:12px;padding:12px 14px}
- .card b{display:block;font-size:22px} .card span{color:#6b6b70;font-size:13px}
- .tabela{overflow-x:auto;background:#fff;border:1px solid #e4e2dc;border-radius:12px}
+ .card{background:var(--papel-alto);border:1px solid var(--linha);border-radius:12px;padding:12px 14px}
+ .card b{display:block;font-size:26px} .card span{color:var(--tinta-suave);font-size:13px}
+ .tabela{overflow-x:auto;background:var(--papel-alto);border:1px solid var(--linha);border-radius:12px}
  table{border-collapse:collapse;width:100%;font-size:14px}
- th,td{padding:8px 10px;border-bottom:1px solid #eee;text-align:left;white-space:nowrap}
- th{color:#6b6b70;font-weight:600;font-size:12px;text-transform:uppercase}
- .ok{color:#137a3a;font-weight:600}.venc{color:#b00020;font-weight:600}.teste{color:#6b6b70}
- form.inline{display:inline} button,select,input{font:inherit;padding:6px 9px;border-radius:8px;border:1px solid #ccc;background:#fff}
- button.p{background:#1d1d1f;color:#fff;border:0}
+ th,td{padding:8px 10px;border-bottom:1px solid var(--linha);text-align:left;white-space:nowrap}
+ th{color:var(--tinta-suave);font-weight:600;font-size:12px;text-transform:uppercase}
+ .ok{color:var(--verde);font-weight:600}.venc{color:var(--alerta);font-weight:600}.teste{color:var(--tinta-suave)}
+ form.inline{display:inline} button,select,input{font:inherit;padding:6px 9px;border-radius:8px;border:1px solid var(--linha);background:var(--papel-alto);color:var(--tinta)}
+ button.p{background:var(--amarelo);color:var(--tinta);border:0;font-weight:700} button{cursor:pointer}
  .linha{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
- .msg{background:#e8f5ec;border:1px solid #b6dfc3;padding:10px 12px;border-radius:10px;margin-bottom:14px}
- small{color:#6b6b70}
+ .msg{background:var(--amarelo-claro);border:1px solid var(--linha);padding:10px 12px;border-radius:10px;margin-bottom:14px}
+ small{color:var(--tinta-suave)}
 </style></head><body><main>
-<h1>Painel · {{ nome }}</h1>
+<div class="topo">{{ topo|safe }}<small>Painel</small></div>
 {% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
 <div class="cards">
  <div class="card"><b>{{ e.ativos }}</b><span>assinantes ativos</span></div>
@@ -156,7 +158,7 @@ def inicio():
     pagamentos = [{**p, "data": _fmt_data(p["criado_em"], True), "produto": nome(p["plano"])}
                   for p in db.ultimos_pagamentos(40)]
     e = db.estatisticas()
-    return render_template_string(PAGINA, nome=config.NOME_SERVICO, e=e, clientes=clientes, trabalhos=trabalhos,
+    return render_template_string(PAGINA, cabeca=CABECA, topo=TOPO, nome=config.NOME_SERVICO, e=e, clientes=clientes, trabalhos=trabalhos,
                                   pagamentos=pagamentos, t=_token(),
                                   produtos=[{"codigo": k, "nome": nome(k), "preco": preco(k)} for k in todos_os_codigos()], hora=config.HORA_ROTINA,
                                   receita=_reais(e["receita_mes"]),
